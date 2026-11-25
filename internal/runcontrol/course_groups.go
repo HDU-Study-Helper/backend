@@ -13,7 +13,56 @@ import (
 // changes execution granularity; every original change and source item survives.
 const courseGroupEvents = 50
 const courseGroupInputBytes = 128 << 10
-const courseGroupContract = "处理完整课程变化组，按变化ID逐条溯源；结合全部原文识别有价值的业务事项，允许拆成独立items子项，不必每条记录单独调用或重复查询整课。item_id用父ID或父ID:1/:2。每项必须COMPLETED/IGNORED/NEEDS_USER_INPUT/PARTIAL/FAILED，routes绑定item_id，所有实际子调用均须报告。"
+const groupContract = "在一次 Filter 运行中阅读本组全部变化，按 change_id 逐条溯源。相关变化可合为一个业务事项，不同对象或任务拆成独立 items，分别派发适用的 Agent；不要为每条原始记录机械派发。分组仅表示来源范围，同群或同连接不代表同一课程、同一事项或同一任务。item_id 用父 ID 或父 ID:1/:2。状态使用 COMPLETED/IGNORED/NEEDS_USER_INPUT/PARTIAL/FAILED，routes 绑定 item_id，所有实际子调用均须报告。"
+
+func isChangeGroup(resource string) bool {
+	return resource == "course_change_group" || resource == "source_change_group"
+}
+
+// Only group inside an already sealed scope. An unassociated connection is a
+// source boundary, not a course mapping. Legacy/unresolved scopes stay single.
+func changeGroupResource(source string, scope *model.ControlBatchScope) string {
+	if scope == nil || scope.ConnectionID == "" {
+		return ""
+	}
+	switch scope.Kind {
+	case "course":
+		if (source == "chaoxing" || source == "mooc") && scope.CourseRef != "" {
+			return "course_change_group"
+		}
+	case "unassociated":
+		if source == "chaoxing" || source == "mooc" {
+			return "source_change_group"
+		}
+	case "group":
+		if source == "dws" && scope.GroupID != "" {
+			return "source_change_group"
+		}
+	}
+	return ""
+}
+
+func changeInGroupScope(source string, scope *model.ControlBatchScope, change model.ControlChange) bool {
+	if change.ID == "" || change.Source != source || change.ConnectionID != scope.ConnectionID {
+		return false
+	}
+	if scope.Kind != "group" {
+		return true
+	}
+	if change.GroupID != "" && change.GroupID != scope.GroupID {
+		return false
+	}
+	for _, raw := range []json.RawMessage{change.Before, change.After} {
+		var snapshot struct {
+			Group string `json:"conversationId"`
+		}
+		if json.Unmarshal(raw, &snapshot) == nil && snapshot.Group != "" && snapshot.Group != scope.GroupID {
+			return false
+		}
+	}
+	// The sealer may resolve older attachments through their parent message.
+	return dwsMessageGroup(change) == scope.GroupID || change.Resource == "attachment"
+}
 
 type itemWorkUnit struct {
 	item    model.ControlItem
@@ -26,7 +75,7 @@ type courseGroupInput struct {
 	Changes []model.ControlChange    `json:"changes"`
 }
 
-func (u itemWorkUnit) grouped() bool { return u.item.Resource == "course_change_group" }
+func (u itemWorkUnit) grouped() bool { return isChangeGroup(u.item.Resource) }
 
 func buildWorkItemInput(b model.ControlBatch, unit itemWorkUnit) (json.RawMessage, error) {
 	input, err := filterInput(b, unit.changes)
@@ -40,8 +89,9 @@ func buildWorkItemInput(b model.ControlBatch, unit itemWorkUnit) (json.RawMessag
 	payload["item_id"] = unit.item.ID
 	payload["processing_contract"] = "逐项处理此change；原文多个课程或事务拆成items子项。item_id用父ID或父ID:1/:2。每项必须COMPLETED/IGNORED/NEEDS_USER_INPUT/PARTIAL/FAILED。routes绑定item_id，所有实际子调用均须报告。"
 	if unit.grouped() {
-		payload["processing_contract"] = courseGroupContract
-		payload["processing_unit"] = "course_change_group"
+		payload["processing_contract"] = groupContract
+		payload["processing_unit"] = unit.item.Resource
+		payload["batch_scope"] = b.Scope
 		// The original Trigger stays on the immutable batch. Forward its verified
 		// decision and this group's selected IDs rather than repeating thousands
 		// of unrelated IDs in every bounded unit.
@@ -53,8 +103,9 @@ func buildWorkItemInput(b model.ControlBatch, unit itemWorkUnit) (json.RawMessag
 			}
 			if context, ok := payload["context"].(map[string]any); ok {
 				context["trigger"] = trigger
-				context["trigger_scope"] = "current_course_change_group"
+				context["trigger_scope"] = "current_" + unit.item.Resource
 				context["full_trigger_batch_id"] = b.ID
+				context["host_snapshot_scope"] = "宿主补充快照只来自本组第一条变化，不能用它代表其他变化的课程或个人状态。"
 			}
 		}
 	}
@@ -66,13 +117,19 @@ func newCourseGroup(b model.ControlBatch, changes []model.ControlChange) itemWor
 	for i, change := range changes {
 		ids[i] = change.ID
 	}
-	// JSON encoding avoids ambiguous concatenations of external identifiers.
-	id := stableItemID(b.ID, "course-group/"+string(mustJSON(ids)))
-	title := b.Scope.CourseName
-	if title == "" {
-		title = b.Scope.CourseRef
+	resource := changeGroupResource(b.Source, b.Scope)
+	// Keep existing course group IDs stable across deploys and retries.
+	key, title := "source-group/", "同连接未关联课程"
+	if resource == "course_change_group" {
+		key, title = "course-group/", b.Scope.CourseName
+		if title == "" {
+			title = b.Scope.CourseRef
+		}
+	} else if b.Scope.Kind == "group" {
+		title = "钉钉群 " + b.Scope.GroupID
 	}
-	item := model.ControlItem{ID: id, BatchID: b.ID, RoundID: b.RoundID, OwnerID: b.OwnerID, Source: b.Source, Resource: "course_change_group", Title: fmt.Sprintf("%s：%d条课程变化", title, len(changes)), Status: "PENDING", Routes: mustJSON([]any{}), Evidence: mustJSON(ids), Input: mustJSON(courseGroupInput{Kind: "course_change_group", Scope: b.Scope, Changes: changes})}
+	id := stableItemID(b.ID, key+string(mustJSON(ids)))
+	item := model.ControlItem{ID: id, BatchID: b.ID, RoundID: b.RoundID, OwnerID: b.OwnerID, Source: b.Source, Resource: resource, Title: fmt.Sprintf("%s：%d 条变化", title, len(changes)), Status: "PENDING", Routes: mustJSON([]any{}), Evidence: mustJSON(ids), Input: mustJSON(courseGroupInput{Kind: resource, Scope: b.Scope, Changes: changes})}
 	return itemWorkUnit{item: item, changes: changes}
 }
 
@@ -84,8 +141,13 @@ func (s *Service) itemWorkUnits(ctx context.Context, b model.ControlBatch, chang
 		}
 		return units
 	}
-	if !courseBatch(b) || b.Scope.Kind != "course" || b.Scope.CourseRef == "" || b.Scope.ConnectionID == "" || len(changes) < 2 {
+	if changeGroupResource(b.Source, b.Scope) == "" || len(changes) < 2 {
 		return legacy(), nil
+	}
+	for _, change := range changes {
+		if !changeInGroupScope(b.Source, b.Scope, change) {
+			return legacy(), nil
+		}
 	}
 	// Persisted parent links pin the grouping across retries and future planner
 	// changes. Never move an executed source row into a newly computed group.
@@ -103,7 +165,7 @@ func (s *Service) itemWorkUnits(ctx context.Context, b model.ControlBatch, chang
 		if err != nil {
 			return nil, err
 		}
-		if parent.Resource != "course_change_group" {
+		if !isChangeGroup(parent.Resource) || parent.OwnerID != b.OwnerID || parent.BatchID != b.ID || parent.Source != b.Source {
 			return legacy(), nil
 		}
 		originals, err := changesForSavedItem(parent)
@@ -133,9 +195,6 @@ func (s *Service) itemWorkUnits(ctx context.Context, b model.ControlBatch, chang
 		return pinned, nil
 	}
 	for _, change := range changes {
-		if change.Source != b.Source || change.ConnectionID != b.Scope.ConnectionID {
-			return legacy(), nil
-		}
 		// Preserve the execution identity of pre-existing per-change results.
 		if prior, err := store.GetItem(ctx, stableItemID(b.ID, change.ID)); err == nil && prior.ParentID == "" && (prior.FilterRunID != "" || validItemStatus(prior.Status) && prior.Status != "FAILED" || prior.Status == "FAILED" && prior.Reason != "处理未完成，请查看批次与运行错误") {
 			return legacy(), nil
@@ -239,7 +298,7 @@ func syncCourseGroupSources(ctx context.Context, b model.ControlBatch, unit item
 		item.ParentID = group.ID
 		item.Status = group.Status
 		item.FilterRunID = group.FilterRunID
-		item.Reason = strings.TrimSpace("随课程变化组 " + group.ID + " 处理；该组结果：" + group.Status + "；" + group.Reason)
+		item.Reason = strings.TrimSpace("随变化组 " + group.ID + " 处理；该组结果：" + group.Status + "；" + group.Reason)
 		if err = store.SaveItem(ctx, item); err != nil {
 			return err
 		}
@@ -248,13 +307,13 @@ func syncCourseGroupSources(ctx context.Context, b model.ControlBatch, unit item
 }
 
 func changesForSavedItem(item model.ControlItem) ([]model.ControlChange, error) {
-	if item.Resource == "course_change_group" {
+	if isChangeGroup(item.Resource) {
 		var group courseGroupInput
-		if json.Unmarshal(item.Input, &group) != nil || group.Kind != "course_change_group" || len(group.Changes) < 2 || group.Scope == nil || group.Scope.Kind != "course" || group.Scope.CourseRef == "" {
+		if json.Unmarshal(item.Input, &group) != nil || group.Kind != item.Resource || len(group.Changes) < 2 || changeGroupResource(item.Source, group.Scope) != item.Resource {
 			return nil, model.ErrInvalidArgument
 		}
 		for _, change := range group.Changes {
-			if change.ID == "" || change.Source != item.Source || change.ConnectionID != group.Scope.ConnectionID {
+			if !changeInGroupScope(item.Source, group.Scope, change) {
 				return nil, model.ErrInvalidArgument
 			}
 		}

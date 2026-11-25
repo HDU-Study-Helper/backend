@@ -142,7 +142,7 @@ func (s *Service) ReconcileSavedItemResults(ctx context.Context, filterRunID str
 		}
 		changed++
 	}
-	if changed > 0 && parent.Resource == "course_change_group" {
+	if changed > 0 && isChangeGroup(parent.Resource) {
 		// A root result may have been repaired directly, or split children may
 		// now all be terminal. Derive the container from persisted results before
 		// refreshing its original-source audit links.

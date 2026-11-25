@@ -76,7 +76,7 @@ func TestCourseGroupsBoundInputWithoutDroppingChanges(t *testing.T) {
 func TestCourseGroupsKeepLegacyIdentityAndRejectMixedScopes(t *testing.T) {
 	svc, _, store, _, _ := newItemsIntegration(t, "")
 	b := groupedTestBatch(3)
-	for _, mode := range []string{"legacy", "unassociated", "connection", "source", "executed", "observed"} {
+	for _, mode := range []string{"legacy", "unresolved", "connection", "source", "executed", "observed"} {
 		t.Run(mode, func(t *testing.T) {
 			candidate := b
 			candidate.Changes = append([]model.ControlChange(nil), b.Changes...)
@@ -87,8 +87,8 @@ func TestCourseGroupsKeepLegacyIdentityAndRejectMixedScopes(t *testing.T) {
 			switch mode {
 			case "legacy":
 				candidate.Scope = nil
-			case "unassociated":
-				candidate.Scope.Kind = "unassociated"
+			case "unresolved":
+				candidate.Scope.Kind = "unresolved_group"
 			case "connection":
 				candidate.Changes[1].ConnectionID = "other"
 			case "source":
