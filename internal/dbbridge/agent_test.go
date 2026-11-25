@@ -129,7 +129,7 @@ func TestAgentRepositoryCRUDIsolationAndVersions(t *testing.T) {
 	must(t, db.Migrate(ctx))
 	var version int
 	must(t, db.pool.QueryRow(ctx, `SELECT max(version) FROM dbbridge_migrations`).Scan(&version))
-	if version != 18 {
+	if version != latestSchemaVersion {
 		t.Fatal("migration version", version)
 	}
 }

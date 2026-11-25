@@ -75,7 +75,11 @@ func academicNative(f map[string]any, source string) (course, class, term string
 	if source == "chaoxing" {
 		return academicField(f, "course_id", "courseId"), academicField(f, "class_id", "classId"), ""
 	}
-	return academicField(f, "courseId", "course_id"), "", academicField(f, "termId", "term_id", "activeTermId")
+	// The owner route identifies the enrolled term, not the content's source term.
+	if c, t := academicField(f, "routeCourseId", "route_course_id"), academicField(f, "routeTermId", "route_term_id"); c != "" || t != "" {
+		return c, "", t
+	}
+	return academicField(f, "courseId", "course_id"), "", academicField(f, "termId", "term_id")
 }
 func academicRef(source, course, class, term string) string {
 	if course == "" {

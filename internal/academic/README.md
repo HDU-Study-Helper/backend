@@ -11,7 +11,7 @@
 - `GET /collection-policy`：返回当前用户完整 `model.CollectionPolicy`（初始 `version:0, excluded:[]`），不接受查询参数。底层未实现可选接口时返回422。
 - `PUT /collection-policy`：整体替换黑名单，JSON `{version:int, offering_ids:[]string}`，成功200返回最新策略。必填非负整数版本及最多2000个不重复、非空且最多128字节的课程标识；空数组清空。此接口使用256 KiB专用请求上限，严格拒绝未知、重复、大小写不符、缺失或空值字段，以及重复课程标识、额外JSON和全部查询参数。写操作由挂载点 `users.Middleware` 校验同源 Origin、会话与 `academic_csrf` / `X-CSRF-Token`。版本冲突返回409 `conflict`，与目录容量422区分；课程不属于用户或新选课程连接不可用返回404。已保存且连接已停用或当前目录未列出的规则由存储层允许保留，取消勾选可移除；不凭课程名识别规则。
 - `GET /offerings`：`source`、`connection_id`、`course_ref`、`offset`、`limit`。
-- `GET /items`：以上条件，以及 `offering_id`、`kind`、`status`、`search`、`published_after`、`published_before`、`deadline_after`、`deadline_before`。
+- `GET /items`：以上条件，以及 `offering_id`、`kind`、`status`、`search`、`published_after`、`published_before`、`deadline_after`、`deadline_before`。`course_ref` 按平台原生开课身份查询，有独立数据库索引。事项有完整课程号和教学班或所属期次时，目录按这一身份归组，即使课程详情还未归档。
 - `GET /tree`：可选 `source`、`connection_id`；返回完整有界 `model.AcademicTree`，附加 `directory`（目录节点引用原始 offerings/items 数组的下标）。不能通过普通列表分页截断目录。
 - `GET /tree?format=text`：UTF-8 纯文本目录。导出函数 `RenderTree(model.AcademicTree) string` 提供全部字段详情；`RenderCompactTree(model.AcademicTree) string` 保留所有课程与条目，每条记录一行，仅附有值的日期与已知状态，更适合目录验收。`Directory` 也可复用为结构化目录，各节点 `count` 为其子树条目总数。
 

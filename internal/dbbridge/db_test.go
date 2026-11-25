@@ -25,7 +25,7 @@ func TestOpenConfiguration(t *testing.T) {
 
 // This helper never reads DATABASE_URL. TEST_DATABASE_URL must designate a
 // dedicated test database; every test uses and removes its own random schema.
-func testDB(t *testing.T) *DB { return testDBVersion(t, 18) }
+func testDB(t *testing.T) *DB { return testDBVersion(t, latestSchemaVersion) }
 
 func testDBVersion(t *testing.T, version int) *DB {
 	t.Helper()
@@ -102,7 +102,7 @@ func TestPostgresMigrationAndUsers(t *testing.T) {
 	must(t, db.Migrate(ctx))
 	var n int
 	must(t, db.pool.QueryRow(ctx, `SELECT count(*) FROM dbbridge_migrations`).Scan(&n))
-	if n != 18 {
+	if n != latestSchemaVersion {
 		t.Fatal("migration not idempotent")
 	}
 	u, created, e := db.Users().BootstrapAdmin(ctx, model.User{Username: "admin", DisplayName: "Admin", PasswordHash: "fixture-hash"})

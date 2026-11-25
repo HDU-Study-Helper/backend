@@ -340,7 +340,15 @@ func Directory(tree model.AcademicTree) []*Node {
 	for i, item := range tree.Items {
 		p := offerings[key(item.Source, item.ConnectionID, item.OfferingID)]
 		if p == nil {
-			p = child(scoped(item.Source, item.ConnectionID), "unassociated", "未关联课程（不推断归属）")
+			p = scoped(item.Source, item.ConnectionID)
+			switch {
+			case item.CourseRef != "" && item.NativeCourseID != "" && item.Source == "mooc" && item.NativeTermID != "":
+				p = child(p, "native-course:"+item.CourseRef, named(item.CourseName, "课程 "+line(item.NativeCourseID))+" · 期次 "+line(item.NativeTermID))
+			case item.CourseRef != "" && item.NativeCourseID != "" && item.Source == "chaoxing" && item.NativeClassID != "":
+				p = child(p, "native-course:"+item.CourseRef, named(item.CourseName, "课程 "+line(item.NativeCourseID))+" · 教学班 "+line(item.NativeClassID))
+			default:
+				p = child(p, "unassociated", "未关联课程（不推断归属）")
+			}
 		}
 		label := category(item.Kind)
 		if catalogItem(item) {

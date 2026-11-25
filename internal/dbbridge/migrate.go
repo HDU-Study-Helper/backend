@@ -6,6 +6,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const latestSchemaVersion = 19
+
+const schemaV19 = `
+CREATE INDEX academic_items_course_ref ON academic_items(user_id,course_ref,connection_id,source,kind,id);
+`
+
 // Migrate is explicit: Open never changes schema. Every migration and its ledger
 // entry commit together under a PostgreSQL transaction advisory lock.
 func (d *DB) Migrate(ctx context.Context) error {
@@ -20,13 +26,13 @@ func (d *DB) Migrate(ctx context.Context) error {
 		if e := tx.QueryRow(ctx, `SELECT COALESCE(max(version),0) FROM dbbridge_migrations`).Scan(&version); e != nil {
 			return storageError(e)
 		}
-		if version > 18 {
+		if version > latestSchemaVersion {
 			return model.ErrConflict
 		}
 		for _, migration := range []struct {
 			version int
 			sql     string
-		}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, actionSchemaSQL + continuationSchemaSQL + chatSchemaSQL}} {
+		}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, actionSchemaSQL + continuationSchemaSQL + chatSchemaSQL}, {19, schemaV19}} {
 			if migration.version <= version {
 				continue
 			}

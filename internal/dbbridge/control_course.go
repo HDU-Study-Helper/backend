@@ -71,6 +71,8 @@ func sealControlRoundBatches(ctx context.Context, tx pgx.Tx, round string) error
 					idx = len(groups)
 					indexes[key] = idx
 					groups = append(groups, controlSealGroup{first: v, scope: scope})
+				} else if groups[idx].scope.CourseName == "" && scope.CourseName != "" {
+					groups[idx].scope = scope
 				}
 				groups[idx].events = append(groups[idx].events, v)
 			}
@@ -224,7 +226,7 @@ func loadControlCourseResolver(ctx context.Context, tx pgx.Tx, events []controlS
 		if decodeErr != nil {
 			continue
 		}
-		c, cl, t := controlCourseNative(v.fields, r.source)
+		c, cl, t := academicNative(v.fields, r.source)
 		canonical := academicRef(r.source, c, cl, t)
 		if canonical == "" || external == "" {
 			continue
@@ -264,14 +266,6 @@ func loadControlCourseResolver(ctx context.Context, tx pgx.Tx, events []controlS
 	return r, err
 }
 
-// Owner route fields are authoritative. Active/source terms identify fetched
-// content and must never stand in for an enrolled MOOC term.
-func controlCourseNative(f map[string]any, source string) (course, class, term string) {
-	if source == "chaoxing" {
-		return academicField(f, "course_id", "courseId"), academicField(f, "class_id", "classId"), ""
-	}
-	return academicField(f, "routeCourseId", "route_course_id", "courseId", "course_id"), "", academicField(f, "routeTermId", "route_term_id", "termId", "term_id")
-}
 func (r *controlCourseResolver) resolve(c model.ControlChange) *model.ControlBatchScope {
 	connection := c.ConnectionID
 	record, exists := r.records[c.RecordID]
@@ -279,7 +273,7 @@ func (r *controlCourseResolver) resolve(c model.ControlChange) *model.ControlBat
 		connection = record.connection
 	}
 	unknown := &model.ControlBatchScope{Kind: "unassociated", ConnectionID: connection}
-	if connection == "" {
+	if connection == "" || (exists && record.connection != connection) {
 		return unknown
 	}
 	evidence, hasEvidence := r.evidence[[2]string{connection, c.RecordID}]
@@ -295,8 +289,9 @@ func (r *controlCourseResolver) resolve(c model.ControlChange) *model.ControlBat
 		if dec.Decode(&v) != nil {
 			continue
 		}
-		course, class, term := controlCourseNative(v.Fields, r.source)
-		refs := []string{v.CourseRef, academicField(v.Fields, "course_ref", "courseRef"), academicRef(r.source, course, class, term)}
+		course, class, term := academicNative(v.Fields, r.source)
+		nativeRef := academicRef(r.source, course, class, term)
+		refs := []string{nativeRef, v.CourseRef, academicField(v.Fields, "course_ref", "courseRef")}
 		if c.Resource == "course" {
 			refs = append(refs, v.External)
 		}
@@ -312,7 +307,12 @@ func (r *controlCourseResolver) resolve(c model.ControlChange) *model.ControlBat
 				continue
 			}
 			explicit = true
-			scope := r.courses[[2]string{connection, ref}]
+			scope, known := r.courses[[2]string{connection, ref}]
+			// A complete native identity can group observations before course metadata arrives.
+			// An ambiguous catalog mapping (known with a nil scope) still fails closed.
+			if !known && ref == nativeRef {
+				scope = &model.ControlBatchScope{Kind: "course", ConnectionID: connection, CourseRef: ref, CourseName: academicField(v.Fields, "course_name", "courseName")}
+			}
 			if scope == nil || (resolved != nil && resolved.CourseRef != scope.CourseRef) {
 				return unknown
 			}

@@ -61,6 +61,23 @@ func TestDirectoryAPISnapshot(t *testing.T) {
 	t.Logf("API snapshot: %d offerings, %d records; each appears once", len(tree.Offerings), len(tree.Items))
 }
 
+func TestDirectoryGroupsNativeCourseWithoutOffering(t *testing.T) {
+	first := model.AcademicItem{Source: "mooc", ConnectionID: "conn", CourseRef: "first", NativeCourseID: "course", NativeTermID: "term-a", CourseName: "同名课程", Kind: "progress"}
+	second := first
+	second.CourseRef, second.NativeTermID = "second", "term-b"
+	unknown := first
+	unknown.CourseRef, unknown.NativeTermID = "", ""
+	nodes := Directory(model.AcademicTree{Items: []model.AcademicItem{first, first, second, unknown}})
+	counts := map[string]int{}
+	for _, n := range nodes[0].Children[0].Children {
+		counts[n.Label] = n.Count
+	}
+	want := map[string]int{"同名课程 · 期次 term-a": 2, "同名课程 · 期次 term-b": 1, "未关联课程（不推断归属）": 1}
+	if !reflect.DeepEqual(counts, want) {
+		t.Fatalf("course groups = %v, want %v", counts, want)
+	}
+}
+
 func TestDirectoryNativeCatalogAndCounts(t *testing.T) {
 	tree := model.AcademicTree{Offerings: []model.AcademicOffering{{ID: "off", Source: "mooc", ConnectionID: "conn", Name: "课程", NativeTermID: "owner"}}}
 	item := func(kind, title, chapter, lesson, node string, path, ids []string, position int) model.AcademicItem {

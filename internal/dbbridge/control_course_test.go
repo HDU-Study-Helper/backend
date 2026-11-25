@@ -35,6 +35,9 @@ func TestControlCourseFrozenResolution(t *testing.T) {
 		{name: "conflicting parent and fields", after: snapshot(a, map[string]any{"courseId": "course", "termId": "owner-b"})},
 		{name: "moved current evidence", after: snapshot(a, nil), evidence: sb},
 		{name: "explicit unknown after cannot use old before", after: snapshot("", map[string]any{"courseId": "course", "termId": "unknown"}), before: snapshot(a, nil), evidence: sa},
+		{name: "complete native identity before catalog", after: snapshot("", map[string]any{"courseId": "course", "termId": "new-term"}), want: academicRef("mooc", "course", "", "new-term")},
+		{name: "conflicting explicit ref without catalog", after: snapshot("", map[string]any{"courseId": "course", "termId": "new-term", "courseRef": b})},
+		{name: "partial owner route cannot borrow source identifiers", after: snapshot("", map[string]any{"routeCourseId": "course", "courseId": "source", "termId": "owner-a"})},
 		{name: "structured evidence fallback", after: snapshot("", nil), evidence: sa, want: a},
 	}
 	for _, tc := range tests {

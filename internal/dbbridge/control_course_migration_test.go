@@ -62,7 +62,7 @@ func TestPostgresControlCourseMigrationPreservesHistoricBatches(t *testing.T) {
 	}
 	var n int
 	must(t, db.pool.QueryRow(ctx, `SELECT count(*) FROM dbbridge_migrations`).Scan(&n))
-	if n != 18 {
+	if n != latestSchemaVersion {
 		t.Fatal("migration ledger", n)
 	}
 }
