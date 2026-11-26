@@ -297,6 +297,17 @@ func archiveReplayObservations(ctx context.Context, tx pgx.Tx) (out []archiveObs
 			rows.Close()
 			return nil, e
 		}
+		if v.source == "mooc" && v.change.Resource == moocProgressKind {
+			doc, decodeErr := readMOOCProgressDocument(v.change.After)
+			if decodeErr != nil {
+				rows.Close()
+				return nil, decodeErr
+			}
+			v.change.After = academicJSON(map[string]any{
+				"title": doc.Title, "fields": doc.Fields, "observed_nodes": len(doc.Nodes),
+				"current_progress_query": "academic_items by connection_id and course_ref",
+			})
+		}
 		out = append(out, v)
 	}
 	e = rows.Err()

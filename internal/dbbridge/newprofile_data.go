@@ -94,6 +94,7 @@ func profileDataCatalog() []f.Dataset {
 
 func agentDatasets() map[string]dataDataset {
 	sets := profileDatasets()
+	sets["mooc_progress_changes"] = moocProgressChangesDataset()
 	sets["platform_records"] = dataDataset{from: "platform_records r JOIN platform_connections c ON c.user_id=r.user_id AND c.id=r.connection_id JOIN users u ON u.id=r.user_id", order: "r.id", key: "r.id::text", where: []string{"r.user_id=$1", "c.enabled", "c.state='active'", "NOT u.disabled"}, fields: dataFields, times: map[string]bool{}, names: dataFieldOrder, search: []string{"title", "text", "course_name", "teacher", "teacher_raw", "teacher_name", "location", "location_raw", "class_name", "schedule_raw", "metadata"}}
 	for name, set := range academicDatasets() {
 		search := []string{"course_name", "teacher", "description", "details"}

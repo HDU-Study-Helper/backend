@@ -9,7 +9,7 @@ go run ./cmd/archive-replay --key backend-flash-full-20261115 --output ../.build
 go run ./cmd/archive-replay --key backend-flash-full-20261115 --output ../.build/backend-flash-full-20261115/replay --execute --park-queued
 ```
 
-默认 dry-run 使用 REPEATABLE READ READ ONLY，没有数据库写入；输出目录0700、清单0600。清单包含全部当前 active/enabled 连接且用户未禁用的 platform_records，以及当前授权 DWS 群内消息和已归档附件元数据。附件正文不会进入事件；平台原快照字段（包括 source_content）保留，仅追加 archive_replay 标记，实际 capture 继续使用既有敏感字段清洗。operation=created 表示重放首次观察，occurred_at 保留原记录 observed_at，不能解读为刚发布。正文及课/群范围不按最近150条概览截断。
+默认 dry-run 使用 REPEATABLE READ READ ONLY，没有数据库写入；输出目录0700、清单0600。清单包含全部当前 active/enabled 连接且用户未禁用的 platform_records，以及当前授权 DWS 群内消息和已归档附件元数据。附件正文不进入事件。MOOC 当前进度聚合记录仅提供课程身份和已观察节点数，节点状态可按课程查询。其他平台记录保留原快照字段（包括 source_content），追加 archive_replay 标记后仍使用现有敏感字段清洗。operation=created 表示重放首次观察，occurred_at 保留原记录 observed_at，不能解读为刚发布。正文及课/群范围不按最近150条概览截断。
 
 execute 先锁运行控制批次和运行审计表，拒绝任何 running 批次/Agent/控制Run；有旧 queued 且未指定 --park-queued 时拒绝。旧 queued 不删除、不重新封批，其内容、执行阶段、已有结果和事件ID保留在不可覆盖的 prepared.private.json，备份 fsync 成功后才允许事务提交。旧队列只退回 pending 并记录 ARCHIVE_REPLAY_PARKED_QUEUED 原因；终态和既有已执行业务记录不更改。
 

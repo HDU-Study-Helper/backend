@@ -78,20 +78,27 @@ type courseGroupInput struct {
 func (u itemWorkUnit) grouped() bool { return isChangeGroup(u.item.Resource) }
 
 func buildWorkItemInput(b model.ControlBatch, unit itemWorkUnit) (json.RawMessage, error) {
-	input, err := filterInput(b, unit.changes)
+	changes := unit.changes
+	if b.Source == "mooc" && b.Scope != nil && b.Scope.Kind == "course" {
+		changes = make([]model.ControlChange, len(unit.changes))
+		for i, change := range unit.changes {
+			changes[i] = compactLegacyMOOCProgress(change)
+		}
+	}
+	input, err := filterInput(b, changes)
 	if err != nil {
 		return nil, err
 	}
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if err = json.Unmarshal(input, &payload); err != nil {
 		return nil, err
 	}
-	payload["item_id"] = unit.item.ID
-	payload["processing_contract"] = "逐项处理此change；原文多个课程或事务拆成items子项。item_id用父ID或父ID:1/:2。每项必须COMPLETED/IGNORED/NEEDS_USER_INPUT/PARTIAL/FAILED。routes绑定item_id，所有实际子调用均须报告。"
+	payload["item_id"] = mustJSON(unit.item.ID)
+	contract := "逐项处理此change；原文多个课程或事务拆成items子项。item_id用父ID或父ID:1/:2。每项必须COMPLETED/IGNORED/NEEDS_USER_INPUT/PARTIAL/FAILED。routes绑定item_id，所有实际子调用均须报告。"
 	if unit.grouped() {
-		payload["processing_contract"] = groupContract
-		payload["processing_unit"] = unit.item.Resource
-		payload["batch_scope"] = b.Scope
+		contract = groupContract
+		payload["processing_unit"] = mustJSON(unit.item.Resource)
+		payload["batch_scope"] = mustJSON(b.Scope)
 		// The original Trigger stays on the immutable batch. Forward its verified
 		// decision and this group's selected IDs rather than repeating thousands
 		// of unrelated IDs in every bounded unit.
@@ -101,14 +108,25 @@ func buildWorkItemInput(b model.ControlBatch, unit itemWorkUnit) (json.RawMessag
 			for i, change := range unit.changes {
 				trigger.IDs[i] = change.ID
 			}
-			if context, ok := payload["context"].(map[string]any); ok {
-				context["trigger"] = trigger
-				context["trigger_scope"] = "current_" + unit.item.Resource
-				context["full_trigger_batch_id"] = b.ID
-				context["host_snapshot_scope"] = "宿主补充快照只来自本组第一条变化，不能用它代表其他变化的课程或个人状态。"
+			var metadata map[string]json.RawMessage
+			if json.Unmarshal(payload["context"], &metadata) == nil && metadata != nil {
+				metadata["trigger"] = mustJSON(trigger)
+				metadata["trigger_scope"] = mustJSON("current_" + unit.item.Resource)
+				metadata["full_trigger_batch_id"] = mustJSON(b.ID)
+				metadata["host_snapshot_scope"] = mustJSON("宿主补充快照只来自本组第一条变化，不能用它代表其他变化的课程或个人状态。")
+				payload["context"] = mustJSON(metadata)
 			}
 		}
 	}
+	if b.Source == "mooc" && b.Scope != nil && b.Scope.Kind == "course" {
+		if err = groupMOOCModelInput(payload, b.Scope); err != nil {
+			return nil, err
+		}
+		if _, grouped := payload["course_directory"]; grouped {
+			contract += " " + moocDirectoryGuidance
+		}
+	}
+	payload["processing_contract"] = mustJSON(contract)
 	return json.Marshal(payload)
 }
 
@@ -243,6 +261,35 @@ func (s *Service) itemWorkUnits(ctx context.Context, b model.ControlBatch, chang
 		}
 		units = append(units, newCourseGroup(b, changes[start:end]))
 		start = end
+	}
+	return units, nil
+}
+
+// Persist the exact Filter units before dispatch so the console can show
+// their membership while a screened batch is waiting for an execution slot.
+func (s *Service) planFilterUnits(ctx context.Context, b model.ControlBatch, changes []model.ControlChange, store model.ControlItemRepository) ([]itemWorkUnit, error) {
+	units, err := s.itemWorkUnits(ctx, b, changes, store)
+	if err != nil {
+		return nil, err
+	}
+	for _, unit := range units {
+		if !unit.grouped() {
+			continue
+		}
+		group, err := store.GetItem(ctx, unit.item.ID)
+		if err == model.ErrNotFound {
+			group = unit.item
+			if err = store.SaveItem(ctx, group); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		}
+		if group.Status == "PENDING" {
+			if err = syncCourseGroupSources(ctx, b, unit, store, "PENDING"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return units, nil
 }

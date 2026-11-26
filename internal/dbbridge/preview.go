@@ -127,7 +127,7 @@ func (r *previewRepo) Records(ctx context.Context, owner, source, connection, ki
 	}
 	scope := model.DWSScope{UserID: owner, ConnectionID: connection}
 	if source != "dws" {
-		if !validSource(source) || (kind != "" && !validKind(kind)) {
+		if !validSource(source) || (kind != "" && !validKind(kind) && !(source == "mooc" && kind == moocProgressKind)) {
 			return nil, model.ErrInvalidArgument
 		}
 		p := &platformRepo{r.db}

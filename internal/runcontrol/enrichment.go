@@ -58,7 +58,7 @@ func (s *Service) enrichItemContext(ctx context.Context, b model.ControlBatch, c
 		known[b.ID] = true
 	}
 	ctx = context.WithValue(ctx, knownEvidenceKey{}, known)
-	if s.Data == nil || change.RecordID == "" || change.ConnectionID == "" {
+	if s.Data == nil || change.RecordID == "" || change.ConnectionID == "" || change.Resource == model.MOOCProgressDeltaResource {
 		return ctx
 	}
 	lookup, cancel := context.WithTimeout(ctx, 10*time.Second)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	f "academic/agent/framework"
 	"academic/backend/internal/model"
 )
 
@@ -105,6 +106,138 @@ func TestCourseGroupsKeepLegacyIdentityAndRejectMixedScopes(t *testing.T) {
 				t.Fatal("unsafe group", err)
 			}
 		})
+	}
+}
+
+func TestScreeningPersistsGroupsUsedByFilter(t *testing.T) {
+	for _, source := range []string{"mooc", "chaoxing", "dws"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := context.Background()
+			svc, _, store, _, _ := newItemsIntegration(t, "")
+			batch := groupedTestBatch(4)
+			batch.Source, batch.Stage, batch.Trigger = source, "trigger", nil
+			if source == "dws" {
+				batch.Scope.Kind, batch.Scope.GroupID = "group", "test-chat"
+			}
+			for i := range batch.Changes {
+				batch.Changes[i].Source = source
+				batch.Changes[i].GroupID = batch.Scope.GroupID
+			}
+			svc.Agents.Runtime.Providers["trigger"] = itemsIntegrationModel(func(_ context.Context, _ f.ModelRequest) (f.ModelResponse, error) {
+				return itemsFinal(map[string]any{"decision": "TRIGGER", "reason": "fixture", "relevant_indices": []int{1, 2, 4}}), nil
+			})
+			var groupID string
+			filterCalls := 0
+			svc.Agents.Runtime.Providers["filter"] = itemsIntegrationModel(func(_ context.Context, r f.ModelRequest) (f.ModelResponse, error) {
+				filterCalls++
+				input := itemsUserInput(t, r)
+				var id string
+				var changes []model.ControlChange
+				if json.Unmarshal(input["item_id"], &id) != nil || json.Unmarshal(input["content"], &changes) != nil || id != groupID || len(changes) != 3 {
+					t.Fatal("Filter did not receive the persisted group")
+				}
+				for i, index := range []int{0, 1, 3} {
+					if changes[i].ID != batch.Changes[index].ID {
+						t.Fatal("wrong Filter inputs", changes)
+					}
+				}
+				return itemsFinal(map[string]any{"items": []any{map[string]any{
+					"item_id": id, "status": "IGNORED", "reason": "fixture", "routes": []any{}, "evidence_refs": []any{}, "artifacts": []any{},
+				}}}), nil
+			})
+
+			svc.process(ctx, batch)
+			queued := store.batches[batch.ID]
+			if queued.Status != "queued" || queued.Stage != "items" || filterCalls != 0 {
+				t.Fatalf("unexpected screening handoff: %s/%s, Filter calls %d", queued.Status, queued.Stage, filterCalls)
+			}
+			for _, item := range store.items {
+				if isChangeGroup(item.Resource) {
+					if groupID != "" || item.Status != "PENDING" {
+						t.Fatal("expected one pending group", item)
+					}
+					groupID = item.ID
+				}
+			}
+			for _, index := range []int{0, 1, 3} {
+				item := store.items[stableItemID(batch.ID, batch.Changes[index].ID)]
+				if groupID == "" || item.ParentID != groupID || item.Status != "PENDING" {
+					t.Fatal("selected change has no pending group", item)
+				}
+			}
+			ignored := store.items[stableItemID(batch.ID, batch.Changes[2].ID)]
+			if ignored.ParentID != "" || ignored.Status != "IGNORED" {
+				t.Fatal("screened-out change joined the group", ignored)
+			}
+			svc.process(ctx, queued)
+			var filterRuns int
+			for _, run := range store.runs {
+				if run.AgentID == "filter" {
+					filterRuns++
+				}
+			}
+			if filterCalls != 1 || filterRuns != 1 || store.batches[batch.ID].Status != "succeeded" {
+				t.Fatalf("want one successful Filter run, got %d calls, %d runs, status %s", filterCalls, filterRuns, store.batches[batch.ID].Status)
+			}
+		})
+	}
+}
+
+func TestLegacyMOOCProgressGroupsKeepEvidenceAndFitFilter(t *testing.T) {
+	svc, repo, store, _, _ := newItemsIntegration(t, "")
+	batch := groupedTestBatch(50)
+	batch.Source = "mooc"
+	filter := repo.agents["filter"]
+	filter.Limits.ContextBytes = 256 << 10
+	filter.SystemPrompt = strings.Repeat("筛选课程信息。", 1200)
+	repo.agents["filter"] = filter
+	for i := range batch.Changes {
+		change := &batch.Changes[i]
+		change.Source, change.Resource = "mooc", "progress"
+		change.Before = nil
+		change.After = mustJSON(map[string]any{"title": "视频进度", "external_id": change.ID, "fields": map[string]any{
+			"sourceTermId": "source-term", "chapterId": "chapter", "lessonId": "lesson", "unitId": change.ID,
+			"completePercent": 0, "replyCount": nil, "coverage_reason": strings.Repeat("重复课程资料", 200),
+		}})
+	}
+	calls := 0
+	svc.Agents.Runtime.Providers["filter"] = itemsIntegrationModel(func(_ context.Context, r f.ModelRequest) (f.ModelResponse, error) {
+		calls++
+		input := itemsUserInput(t, r)
+		var id string
+		var directory []*moocDirectoryNode
+		if json.Unmarshal(input["item_id"], &id) != nil || json.Unmarshal(input["course_directory"], &directory) != nil || string(input["content"]) != "[]" {
+			t.Fatal("expected directory input without duplicate flat observations")
+		}
+		for _, expected := range []struct{ kind, id string }{{"source_term", "source-term"}, {"chapter", "chapter"}, {"lesson", "lesson"}} {
+			if len(directory) != 1 || directory[0].Kind != expected.kind || directory[0].ID != expected.id {
+				t.Fatalf("missing directory level %s", expected.kind)
+			}
+			directory = directory[0].Children
+		}
+		if len(directory) != 50 {
+			t.Fatalf("expected 50 units, got %d", len(directory))
+		}
+		for i, unit := range directory {
+			if unit.Kind != "unit" || unit.ID != batch.Changes[i].ID || len(unit.Changes) != 1 {
+				t.Fatal("invalid progress unit", unit.ID)
+			}
+			change := unit.Changes[0]
+			if change.ID != unit.ID || !strings.Contains(string(change.After), `"completePercent":0`) || !strings.Contains(string(change.After), `"replyCount":null`) || strings.Contains(string(change.After), "coverage_reason") {
+				t.Fatalf("invalid progress projection for %s", change.ID)
+			}
+		}
+		return itemsFinal(map[string]any{"items": []any{map[string]any{"item_id": id, "status": "IGNORED", "reason": "fixture", "routes": []any{}, "evidence_refs": []string{directory[49].Changes[0].ID}, "artifacts": []any{}}}}), nil
+	})
+	svc.process(context.Background(), batch)
+	if calls != 1 || store.batches[batch.ID].Status != "succeeded" {
+		t.Fatalf("Filter calls=%d, status=%s", calls, store.batches[batch.ID].Status)
+	}
+	for _, change := range batch.Changes {
+		item := store.items[stableItemID(batch.ID, change.ID)]
+		if item.ParentID == "" || !strings.Contains(string(item.Input), "coverage_reason") {
+			t.Fatal("original evidence not preserved", change.ID)
+		}
 	}
 }
 

@@ -31,8 +31,13 @@ func sealControlBatches(ctx context.Context, tx pgx.Tx) error {
 }
 
 func sealControlRoundBatches(ctx context.Context, tx pgx.Tx, round string) error {
+	if err := sealMOOCProgressDeltas(ctx, tx, round); err != nil {
+		return err
+	}
 	// Do not limit events: a global row limit could split a course between Seal calls.
-	rows, err := tx.Query(ctx, `SELECT e.id,e.round_id,e.owner_id,e.source,e.payload,e.after_first_click FROM control_events e JOIN control_rounds r ON r.id=e.round_id WHERE e.batch_id IS NULL AND r.status<>'refreshing' AND ($1='' OR e.round_id=$1) ORDER BY e.round_id,e.owner_id,e.source,e.after_first_click,e.created_at,e.id`, round)
+	// A refresh can finish between materializing deltas and this query. Defer
+	// those rounds until their deltas and ordinary events can be sealed together.
+	rows, err := tx.Query(ctx, `SELECT e.id,e.round_id,e.owner_id,e.source,e.payload,e.after_first_click FROM control_events e JOIN control_rounds r ON r.id=e.round_id WHERE e.batch_id IS NULL AND r.status<>'refreshing' AND ($1='' OR e.round_id=$1) AND NOT EXISTS(SELECT 1 FROM mooc_progress_deltas d WHERE d.round_id=r.id AND d.event_id IS NULL) ORDER BY e.round_id,e.owner_id,e.source,e.after_first_click,e.created_at,e.id`, round)
 	if err != nil {
 		return err
 	}

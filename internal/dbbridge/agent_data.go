@@ -89,6 +89,16 @@ func (r *agentData) Catalog(ctx context.Context, s f.Scope) ([]f.Dataset, error)
 		fields = append(fields, f.Field{Name: name, Type: "string"})
 	}
 	out := append([]f.Dataset{{Name: "platform_records", Fields: fields}}, academicCatalog()...)
+	deltas := moocProgressChangesDataset()
+	changeFields := make([]f.Field, 0, len(deltas.names))
+	for _, name := range deltas.names {
+		kind := "string"
+		if deltas.times[name] {
+			kind = "timestamp"
+		}
+		changeFields = append(changeFields, f.Field{Name: name, Type: kind})
+	}
+	out = append(out, f.Dataset{Name: "mooc_progress_changes", Fields: changeFields})
 	return append(out, profileDataCatalog()...), nil
 }
 func (r *agentData) Query(ctx context.Context, s f.Scope, q f.Query) (result f.QueryResult, err error) {

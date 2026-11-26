@@ -152,7 +152,7 @@ func (s *Service) processItems(ctx context.Context, b model.ControlBatch, change
 	if e != nil {
 		return nil, true, e
 	}
-	units, e := s.itemWorkUnits(ctx, b, changes, store)
+	units, e := s.planFilterUnits(ctx, b, changes, store)
 	if e != nil {
 		return nil, true, e
 	}
@@ -229,12 +229,10 @@ func (s *Service) processItems(ctx context.Context, b model.ControlBatch, change
 		if e != nil {
 			return nil, true, e
 		}
-		var payload map[string]any
-		_ = json.Unmarshal(input, &payload)
 		itemContext := s.enrichItemContext(context.WithValue(ctx, itemKey{}, item.ID), b, change)
 		itemContext = s.bindContinuation(itemContext, b, item.ID)
-		itemContext = f.WithDispatchEvent(itemContext, b.OwnerID, mustJSON(payload))
-		result, runErr := s.Agents.Run(itemContext, b.OwnerID, f.RunRequest{AgentID: filter.ID, Trigger: f.DataChanged, Input: mustJSON(payload)})
+		itemContext = f.WithDispatchEvent(itemContext, b.OwnerID, input)
+		result, runErr := s.Agents.Run(itemContext, b.OwnerID, f.RunRequest{AgentID: filter.ID, Trigger: f.DataChanged, Input: input})
 		item.FilterRunID = result.RunID
 		// A child may have durably suspended before its parent returned an error.
 		// Prefer that verified question to a failed or repeatable item status.
@@ -266,7 +264,7 @@ func (s *Service) processItems(ctx context.Context, b model.ControlBatch, change
 						children = append(children, prior)
 					}
 				}
-				correction := map[string]any{"mode": "FORMAT_ONLY", "instruction": "只修正previous_output为合法items JSON；不调用工具、不执行业务、不新增事实。保留原item_id/原业务状态和所有actual_child_runs真实执行ID；不得声称不存在的完成。", "item_id": item.ID, "original_input": payload, "previous_output": result.Output, "actual_child_runs": children, "validation_error": f.SafeError(parseErr).Message}
+				correction := map[string]any{"mode": "FORMAT_ONLY", "instruction": "只修正previous_output为合法items JSON；不调用工具、不执行业务、不新增事实。保留原item_id/原业务状态和所有actual_child_runs真实执行ID；不得声称不存在的完成。", "item_id": item.ID, "original_input": input, "previous_output": result.Output, "actual_child_runs": children, "validation_error": f.SafeError(parseErr).Message}
 				repaired, repairErr := s.Agents.Run(itemContext, b.OwnerID, f.RunRequest{AgentID: filter.ID, Trigger: f.SystemEvent, Input: mustJSON(correction), DisableTools: true})
 				if repairErr == nil {
 					parsed, parseErr = parseItemResults(repaired.Output, item.ID)

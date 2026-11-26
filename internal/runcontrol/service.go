@@ -317,8 +317,11 @@ func (s *Service) process(parent context.Context, b model.ControlBatch) {
 	}
 	if hasItems {
 		if !itemsPhase {
-			// Initial screening is short and prioritized over potentially long item
-			// execution. Persist its verified output before releasing this slot.
+			// Publish the bounded execution groups before yielding the screening slot.
+			if _, e := s.planFilterUnits(ctx, b, selected, itemsStore); e != nil {
+				fail(e)
+				return
+			}
 			b.Stage = "items"
 			b.Status = "queued"
 			if e := s.Store.SetBatch(ctx, b); e != nil {
@@ -541,6 +544,9 @@ func filterInput(b model.ControlBatch, selected []model.ControlChange) (json.Raw
 			}
 		}
 		link := filterEvidence{ChangeID: change.ID, RecordID: change.RecordID, ExternalID: externalID, ConnectionID: change.ConnectionID}
+		if b.Source == "mooc" && change.Resource == model.MOOCProgressDeltaResource {
+			link.Dataset, link.IDField = "mooc_progress_changes", "change_id"
+		}
 		if b.Source == "dws" && change.Resource == "message" {
 			externalID = change.RecordID
 			link.ExternalID = externalID

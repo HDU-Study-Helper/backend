@@ -236,13 +236,19 @@ func (r *platformRepo) commit(ctx context.Context, l model.PlatformLease, kind s
 			}
 		}
 		for _, v := range records {
-			if v.Source != source {
-				return model.ErrInvalidArgument
-			}
 			h := sha256.Sum256(v.Content)
-			if v.Hash != hex.EncodeToString(h[:]) {
+			if v.Source != source || v.Hash != hex.EncodeToString(h[:]) {
 				return model.ErrInvalidArgument
 			}
+		}
+		if source == "mooc" && kind == "progress" {
+			var e error
+			records, created, updated, unchanged, e = commitMOOCProgress(ctx, tx, l.Scope, records)
+			if e != nil {
+				return e
+			}
+		}
+		for _, v := range records {
 			var before []byte
 			var previousHash string
 			e := tx.QueryRow(ctx, `SELECT hash,content FROM platform_records WHERE user_id=$1 AND connection_id=$2 AND kind=$3 AND external_id=$4 AND parent_id=$5`, l.Scope.UserID, l.Scope.ConnectionID, v.Kind, v.ExternalID, v.ParentID).Scan(&previousHash, &before)

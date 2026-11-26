@@ -1,6 +1,7 @@
 package dbbridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,9 @@ func safeSnapshot(raw []byte) json.RawMessage {
 		return nil
 	}
 	var data any
-	if json.Unmarshal(raw, &data) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&data) != nil {
 		data = string(raw)
 	}
 	var clean func(any) any

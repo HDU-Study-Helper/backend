@@ -22,6 +22,9 @@ func firstDataBounds(ctx context.Context, owner, dataset string, args *[]any) []
 		expr = "CASE WHEN " + usablePublication + " THEN a.published_at END"
 	case "platform_records":
 		expr = firstPlatformPublication()
+	case "mooc_progress_changes":
+		// A progress observation time is not a source publication time.
+		return []string{"false"}
 	case "dws_messages", "dws_attachments": // attachments inherit the sending message's boundary
 		expr = "a.sent_at"
 	case "schedules":
@@ -73,7 +76,7 @@ func firstPublicationGaps(ctx context.Context, tx pgx.Tx, owner string, p *model
 	p.Missing = map[string]int{}
 	rows, err := tx.Query(ctx, `SELECT a.source||'/'||a.kind,count(*) FROM academic_items a JOIN platform_connections c ON (c.user_id,c.id)=(a.user_id,a.connection_id) WHERE a.user_id=$1 AND c.enabled AND c.state='active' AND (a.published_at IS NULL OR NOT coalesce(`+usablePublication+`,false)) GROUP BY a.source,a.kind
  UNION ALL SELECT 'dws/message',count(*) FROM dws_messages a JOIN dws_connections c ON (c.user_id,c.id)=(a.user_id,a.connection_id) JOIN dws_groups g ON (g.user_id,g.connection_id,g.id)=(a.user_id,a.connection_id,a.group_id) WHERE a.user_id=$1 AND c.enabled AND c.state='active' AND a.sent_at IS NULL HAVING count(*)>0
- UNION ALL SELECT r.source||'/'||r.kind,count(*) FROM platform_records r JOIN platform_connections c ON (c.user_id,c.id)=(r.user_id,r.connection_id) WHERE r.user_id=$1 AND c.enabled AND c.state='active' AND r.kind NOT IN ('course','schedule') AND NOT EXISTS(SELECT 1 FROM academic_item_evidence e WHERE (e.user_id,e.connection_id,e.record_id)=(r.user_id,r.connection_id,r.id)) AND `+firstPlatformPublication()+` IS NULL GROUP BY r.source,r.kind`, owner)
+ UNION ALL SELECT r.source||'/'||r.kind,count(*) FROM platform_records r JOIN platform_connections c ON (c.user_id,c.id)=(r.user_id,r.connection_id) WHERE r.user_id=$1 AND c.enabled AND c.state='active' AND r.kind NOT IN ('course','schedule','course_progress') AND NOT EXISTS(SELECT 1 FROM academic_item_evidence e WHERE (e.user_id,e.connection_id,e.record_id)=(r.user_id,r.connection_id,r.id)) AND `+firstPlatformPublication()+` IS NULL GROUP BY r.source,r.kind`, owner)
 	if err != nil {
 		return err
 	}

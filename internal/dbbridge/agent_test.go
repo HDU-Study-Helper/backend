@@ -326,7 +326,7 @@ func TestAgentDataReadonlyWhitelistAndOwnerScope(t *testing.T) {
 	data := db.AgentData()
 	catalog, err := data.Catalog(ctx, f.Scope{OwnerID: u.ID})
 	must(t, err)
-	if len(catalog) != 6 || catalog[0].Name != "platform_records" || catalog[1].Name != "academic_offerings" || catalog[2].Name != "academic_items" || catalog[3].Name != "schedules" || catalog[4].Name != "dws_messages" || catalog[5].Name != "dws_attachments" {
+	if len(catalog) != 7 || catalog[0].Name != "platform_records" || catalog[1].Name != "academic_offerings" || catalog[2].Name != "academic_items" || catalog[3].Name != "mooc_progress_changes" || catalog[4].Name != "schedules" || catalog[5].Name != "dws_messages" || catalog[6].Name != "dws_attachments" {
 		t.Fatal("catalog")
 	}
 	q := f.Query{Dataset: "platform_records", Fields: []string{"title", "text"}, Limit: 1}

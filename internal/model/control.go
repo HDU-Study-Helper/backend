@@ -13,6 +13,10 @@ type ControlRound struct {
 	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 	Results    json.RawMessage `json:"results"`
 }
+
+// MOOCProgressDeltaResource identifies a compact, round-scoped course progress event.
+const MOOCProgressDeltaResource = "course_progress_delta"
+
 type ControlChange struct {
 	ID            string          `json:"change_id"`
 	Operation     string          `json:"operation"`

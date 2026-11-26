@@ -328,7 +328,15 @@ func academicItemFromRaw(owner, connection string, v academicRaw, refs map[strin
 		}
 	}
 	item.Status, item.SourceStatus = academicStatus(v.fields)
-	item.PersonalState = academicJSON(academicSafeFields(v.fields, academicPersonalKeys))
+	personal := academicSafeFields(v.fields, academicPersonalKeys)
+	if v.row.Source == "mooc" && v.row.Kind == "progress" {
+		for _, key := range academicPersonalKeys {
+			if value, present := v.fields[key]; present && value == nil {
+				personal[key] = nil
+			}
+		}
+	}
+	item.PersonalState = academicJSON(personal)
 	meta := academicSafeFields(v.fields, academicMetadataKeys)
 	pathIDs := v.fields["path_ids"]
 	if pathIDs == nil {
@@ -612,7 +620,7 @@ func buildAcademicProjection(owner, connection, source string, rows []model.Plat
 			}
 			// Progress is personal evidence; it must not replace a richer task body or kind.
 			if v.row.Kind == "progress" && old.Kind != "progress" {
-				old.RecordIDs = append(old.RecordIDs, item.RecordIDs...)
+				old.RecordIDs = appendAcademicRecordID(append([]string{}, old.RecordIDs...), v.row.ID)
 				old.PersonalState = academicJSON(personal)
 				old.Metadata = academicJSON(metadata)
 				// Accept reliable newer time evidence without treating absence or
@@ -651,7 +659,7 @@ func buildAcademicProjection(owner, connection, source string, rows []model.Plat
 			}
 		}
 		items[item.ID] = item
-		p.evidence[item.ID] = append(p.evidence[item.ID], v.row)
+		p.evidence[item.ID] = appendAcademicEvidence(p.evidence[item.ID], v.row)
 	}
 	for _, item := range items {
 		missing := map[string]string{}
@@ -741,6 +749,12 @@ func syncAcademicConnection(ctx context.Context, tx pgx.Tx, owner, connection st
 	rows.Close()
 	if err != nil {
 		return storageError(err)
+	}
+	if source == "mooc" {
+		raw, err = expandMOOCProgress(raw)
+		if err != nil {
+			return err
+		}
 	}
 	p, err := buildAcademicProjection(owner, connection, source, raw)
 	if err != nil {

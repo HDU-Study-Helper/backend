@@ -10,6 +10,10 @@ Trigger 编号协议更新：后端输入/校验与 Agent 提示词模板需要�
 
 Filter 输入的 `content` 是结构化变化数组，每项保留 `change_id`（变化ID）、`record_id`（中心归档ID）、`external_id`（平台原生ID）和 `connection_id`。顶层 `evidence_refs` 继续引用变化ID，`evidence_ref_kind=change_id` 明确其命名空间；`evidence_links` 保留四种ID的映射，并提供按顺序对应的 `change_ids/record_ids/external_ids/connection_ids`。`external_id` 从 after 提取，撤回/删除等缺少 after 时回退 before，缺失则为空，不猜测。读取实际归档应使用现有 `data_query`，对 `platform_records.id` 执行 `eq evidence_links[].record_id`；不能把变化ID当中心记录ID。查询仍按用户与有效连接隔离，`text` 优先返回源记录 `content` 正文，旧记录回退 `text` 字段。
 
+MOOC 当前进度按账号连接和所属期次保存为一条 `course_progress`，每次只覆盖源响应中实际返回的字段。首次观察只建基线。封批前合并已知字段在同一轮内的净变化，按已有首轮边界进入同一个课程批次。`course_progress_delta` 只携带变动计数和有限样例。需要完整差异时，用 `data_query` 按 `change_id` 查询 `mooc_progress_changes`。新作业、考试和通知仍有各自的选择编号。
+
+有明确开课范围的 MOOC 批次沿用现有目录字段。派发输入中的 `course_directory` 按来源期次、章、课时和单元排列，节点的 `changes` 和 `progress_examples` 共享上层编号。`content` 保留课程级进度摘要、通知、缺少目录位置的记录和前后位置有变化的记录。Filter 和下游 Agent 使用同一份目录，按原始 `change_id` 核验归档证据。
+
 来源补充快照可附带同账号作业通知候选：只有已核验记录与结构化作业/考试精确对应、绝对截止为空且标题足够具体时，查询同owner、connection、source的notice，标题包含完整作业标题，不叠加账号通知常缺少的course/class字段。最多3条、整包8KiB，保留原文与“候选待核对”标记；候选不自动确认课程归属、截止或个人状态。整体快照超48KiB时先去掉可选候选，保持原事实快照；查询失败不阻断原处理。变化组仍只对第一条变化的宿主核验对象做有界补充，不承诺组内每个任务都已关联，其他缺口由授权查询处理。
 
 Learner通过宿主暂存会话编辑目标Workflow与PRI记忆，只有有效完成标记、完整必要工具结果及权限/版本/引用校验通过才正式原子提交。宿主返回APPLIED/NO_CHANGE和commit_receipt，Filter消费的是提交后的结果，不把模型READY当已落库；实现与限制见[learnerstage](../learnerstage/README.md)。暂存Run失败、取消或格式异常不提交，最终Run审计由宿主统一保存。Learner自主决定调查范围、信息取舍和画像组织。`profile_manifest`是可选元数据，省略或null均兼容；给定时仅要求JSON对象，其内部版本、策略、查询、搜索覆盖和维度均开放，不作为创建或交接的业务完整性门槛。不强制六数据集搜索完成、六维覆盖、known来源非空、profile_index或特定主题类别/数量。结构合法不表示调查或事实已经完整。交接仍回读实际Workflow并核对owner、active、entity及version；若选择原子初始化私有记忆，现有种子title/content/source_refs参数、owner ACL、单事务保存及提交后receipt保持不变，不由画像类别推断写入成功。

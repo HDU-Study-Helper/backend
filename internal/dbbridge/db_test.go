@@ -69,8 +69,8 @@ func testDBVersion(t *testing.T, version int) *DB {
 	} else if version == 8 {
 		_, e := db.pool.Exec(ctx, `CREATE TABLE dbbridge_migrations(version integer PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now());`+schemaV1+schemaV2+schemaV3+schemaV4+schemaV5+schemaV6+schemaV7+schemaV8+`INSERT INTO dbbridge_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8);`)
 		must(t, e)
-	} else if version == 14 || version == 17 {
-		steps := []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17}
+	} else if version == 14 || version == 17 || version == 19 {
+		steps := []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, actionSchemaSQL + continuationSchemaSQL + chatSchemaSQL, schemaV19}
 		_, e := db.pool.Exec(ctx, `CREATE TABLE dbbridge_migrations(version integer PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now())`)
 		must(t, e)
 		for i, step := range steps[:version] {

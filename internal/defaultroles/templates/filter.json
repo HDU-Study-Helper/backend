@@ -32,7 +32,7 @@
     "unlimited": true,
     "model_calls": 0,
     "tool_calls": 0,
-    "context_bytes": 262144,
+    "context_bytes": 1048576,
     "memory_bytes": 16384,
     "tool_result_bytes": 65536,
     "run_timeout": 0,

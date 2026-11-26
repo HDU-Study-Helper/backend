@@ -55,11 +55,44 @@ function render(){const rounds=$('roundSelect');rounds.replaceChildren();for(con
 function renderBatches(){const round=selectedRound(),batches=roundBatches();if(batches.some(b=>['running','queued'].includes(b.status)))message('本轮处理中，逐项状态、运行过程与产物持续更新。');else if(batches.some(b=>b.status==='pending'))message('采集完成，等待启动处理。');else if(batches.length)message('本轮处理已结束，可查看每条事项的结果与生成产物。');$('startRound').disabled=!batches.some(v=>v.status==='pending')||acting;$('platforms').replaceChildren();for(const source of Object.keys(names).filter(s=>s!=='jwxt')){const results=round?.status==='refreshing'&&round.id===snapshot.rounds?.[0]?.id?(currentTask?.results||round.results):round?.results;const result=(results||[]).find(v=>v.source===source),items=batches.filter(v=>v.source===source),card=el('div',undefined,'platform');const top=el('div',undefined,'between');top.append(el('h3',names[source]),badge(result?.status||(round?.status==='refreshing'?'refreshing':'no_resources')));card.append(top);const counts=el('div',undefined,'counts');counts.append(el('strong',String((result?.created||0)+(result?.updated||0))),el('span',' 条变化'));card.append(counts,el('small','新增 '+(result?.created||0)+' · 更新 '+(result?.updated||0)));if(result?.failed)card.append(el('small','失败 '+result.failed+' · '+(result.last_error||'')));card.append(button('处理此平台',async()=>{const v=await api('/control/start','POST',{round_id:selected,source});message('已加入队列 '+v.accepted+' 个批次')},!items.some(v=>v.status==='pending')));$('platforms').append(card)}
  const body=$('batches');body.replaceChildren();for(const b of batches){const row=el('tr'),scopeTitle=batchScopeTitle(b),title=el('div',(names[b.source]||b.source)+(scopeTitle?' · '+scopeTitle:''));if(scopeTitle&&batchScopeContext(b))title.append(el('small',batchScopeContext(b)));title.append(el('small',short(b.id)+' · 用户 '+short(b.owner_user_id)));td(row,title);td(row,b.change_count);td(row,label(b.stage));const status=td(row,badge(b.status));if(b.error_code)status.append(el('small',b.error_code));td(row,b.attempt);const ops=el('div',undefined,'actions');td(row,ops);ops.append(button('查看变化',()=>openBatch(b.id)));if(b.status==='pending')ops.append(button('启动',async()=>{const v=await api('/control/start','POST',{batch_id:b.id});message('已加入队列 '+v.accepted+' 个批次')}));if(['failed','cancelled','interrupted'].includes(b.status))ops.append(button('安全重试',async()=>{await api('/control/batches/'+encodeURIComponent(b.id)+'/retry','POST');message('已提交安全重试')}));if(['running','queued'].includes(b.status))ops.append(button('取消',async()=>{await api('/control/batches/'+encodeURIComponent(b.id)+'/cancel','POST');message('已请求取消；已提交结果不会撤销')}));body.append(row)}if(!batches.length)empty(body,round?.status==='refreshing'?'正在采集，结束后生成变化批次':'此轮没有变化批次',6)}
 function renderItems(){const all=roundItems,counts={...roundItemCounts};if(!Object.keys(counts).length)for(const item of all)counts[item.status]=(counts[item.status]||0)+1;const total=Object.values(counts).reduce((n,v)=>n+Number(v||0),0),pendingBatches=roundBatches().filter(b=>b.status==='pending').length;const finished=(counts.COMPLETED||0)+(counts.IGNORED||0);const issues=(counts.NEEDS_USER_INPUT||0)+(counts.PARTIAL||0)+(counts.FAILED||0);$('itemTotal').textContent=total||all.length;$('itemTotalNote').textContent='按事项审计统计；变化组折叠展示';$('runningCount').textContent=(counts.RUNNING||0)+(counts.PENDING||0);$('pendingCount').textContent=pendingBatches+' 个待启动批次';$('doneCount').textContent=finished;$('errorCount').textContent=issues;$('itemProgress').style.width=(total?Math.min(100,Math.round(100*(finished+issues)/total)):0)+'%';$('itemCoverage').textContent=all.length?'已加载 '+all.length+' 项 · 完成 '+(counts.COMPLETED||0)+' · 忽略 '+(counts.IGNORED||0)+' · 待补充 '+(counts.NEEDS_USER_INPUT||0)+' · 部分完成 '+(counts.PARTIAL||0)+' · 失败 '+(counts.FAILED||0)+(itemsAfter?'。当前为部分列表，继续加载可查看其余事项。':'。'):itemAPI?'尚未拆分事项。启动本轮处理后会逐项显示。':'当前服务尚未提供逐项接口，可先查看批次和运行详情。';
- const query=$('itemSearch').value.trim().toLowerCase(),filter=$('itemFilter').value;const box=$('items');const shown=appendItemCards(all,box, i=>(!filter||i.status===filter)&&(!query||[i.title,i.reason,i.source,i.resource,i.item_id].join(' ').toLowerCase().includes(query)));if(!shown)empty(box,all.length?'没有符合筛选条件的事项':'等待本轮处理。处理组和独立事项会出现在这里。');$('moreItems').hidden=!itemsAfter;$('moreItems').disabled=itemLoading;$('itemPageNote').textContent=itemPageCount>5?'已加载 '+all.length+' 项 · 扩展列表为快照，点击刷新状态更新':itemsAfter?'当前已加载 '+all.length+' 项':''}
+ const query=$('itemSearch').value.trim().toLowerCase(),filter=$('itemFilter').value;const box=$('items');const shown=renderItemBatches(all,box,roundBatches(), (item,title)=>(!filter||item?.status===filter)&&(!query||[title,item?.title,item?.reason,item?.source,item?.resource,item?.item_id].join(' ').toLowerCase().includes(query)));if(!shown)empty(box,all.length||roundBatches().length?'没有符合筛选条件的事项':'等待生成变化批次。');$('moreItems').hidden=!itemsAfter;$('moreItems').disabled=itemLoading;$('itemPageNote').textContent=itemPageCount>5?'已加载 '+all.length+' 项 · 扩展列表为快照，点击刷新状态更新':itemsAfter?'当前已加载 '+all.length+' 项':''}
 function isGroupedItem(i){return ['course_change_group','source_change_group'].includes(i?.resource)}
 function itemCard(item){const card=el('article',undefined,'work-item'),content=el('div');const top=el('div',undefined,'actions');top.append(badge(item.status),el('span',names[item.source]||item.source,'meta'));if(item.resource)top.append(el('span',label(item.resource),'meta'));content.append(top,el('h3',item.title||'待识别事项'));if(item.reason)content.append(el('p',item.reason));const routes=Array.isArray(item.routes)?item.routes.length:0;content.append(el('small',(routes?routes+' 条路由 · ':'')+'更新于 '+date(item.updated_at)));const actions=el('div',undefined,'actions');actions.append(button('查看处理过程',()=>openItem(item.item_id)));card.append(content,actions);return card}
-function appendItemCards(all,box,match=()=>true){
- const opened=new Set([...box.querySelectorAll('details.work-group[open]')].map(x=>x.dataset.group));
+function renderItemBatches(items, container, batches, matchesItem) {
+ const openBatches = new Set([...container.querySelectorAll('details[data-batch][open]')].map(card => card.dataset.batch));
+ const openGroups = new Set([...container.querySelectorAll('details[data-group][open]')].map(card => card.dataset.group));
+ const itemsByBatch = new Map(batches.map(batch => [batch.id, []]));
+ for (const item of items) {
+  if (!itemsByBatch.has(item.batch_id)) itemsByBatch.set(item.batch_id, []);
+  itemsByBatch.get(item.batch_id).push(item);
+ }
+ const batchesByID = new Map(batches.map(batch => [batch.id, batch]));
+ const cards = document.createDocumentFragment();
+ let visible = 0;
+ for (const [id, rows] of itemsByBatch) {
+  const batch = batchesByID.get(id);
+  const source = batch?.source || rows[0]?.source;
+  const scope = batch ? batchScopeTitle(batch) : '';
+  const title = [names[source] || source || '批次', scope].filter(Boolean).join(' · ');
+  const card = el('details', undefined, 'work-group');
+  card.dataset.batch = id;
+  card.open = openBatches.has(id);
+  const body = el('div', undefined, 'work-group-body');
+  const shown = appendItemCards(rows, body, item => matchesItem(item, title), openGroups);
+  if (!shown && (!batch || rows.length || !matchesItem(null, title))) continue;
+  const count = batch?.change_count;
+  const summary = el('summary', title + (count == null ? '' : ' · ' + count + ' 条来源变化'));
+  if (batch) summary.append(badge(batch.status));
+  body.prepend(button('查看批次详情', () => openBatch(id)));
+  if (!shown) body.append(el('small', '事项尚未加载，可在批次详情查看来源变化。'));
+  card.append(summary, body);
+  cards.append(card);
+  visible++;
+ }
+ container.replaceChildren(cards);
+ return visible;
+}
+function appendItemCards(all,box,match=()=>true,opened=new Set([...box.querySelectorAll('details.work-group[open]')].map(x=>x.dataset.group))) {
  const byID=new Map(all.map(i=>[i.item_id,i])),groups=new Map(),singles=[];
  for(const item of all){const parent=byID.get(item.parent_item_id);const key=isGroupedItem(item)?item.item_id:isGroupedItem(parent)||(!parent&&item.parent_item_id)?item.parent_item_id:'';if(!key){if(match(item))singles.push(item);continue}let g=groups.get(key);if(!g){g={parent:byID.get(key),rows:[]};groups.set(key,g)}if(item.item_id!==key)g.rows.push(item)}
  box.replaceChildren();let shown=0;
