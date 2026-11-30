@@ -211,6 +211,37 @@ func TestRefreshSessionBoundsRedirectsAndPreservesErrors(t *testing.T) {
 	}
 }
 
+func TestAccountIdentityUsesExpiredLoginEvidence(t *testing.T) {
+	a := refreshAdapter(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("identity check must not contact the platform")
+		return nil, nil
+	})
+	var s state
+	if err := json.Unmarshal(refreshFixtureSession(), &s); err != nil {
+		t.Fatal(err)
+	}
+	for i := range s.Cookies {
+		s.Cookies[i].Cookie.Expires = time.Now().Add(-time.Hour)
+	}
+	encode := func() contract.Session {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if id, err := a.AccountIdentity(testScope, encode()); err != nil || id != "fixture-account" {
+		t.Fatal("could not identify original account", err)
+	}
+	if _, err := a.AccountIdentity(contract.Scope{UserID: "another", ConnectionID: testScope.ConnectionID}, encode()); !errors.Is(err, contract.ErrAuthRequired) {
+		t.Fatal("accepted foreign session", err)
+	}
+	s.Cookies = append(s.Cookies, cookieEntry{Origin: api, Cookie: http.Cookie{Name: "UID", Value: "different-account", Path: "/"}})
+	if _, err := a.AccountIdentity(testScope, encode()); !errors.Is(err, contract.ErrAuthRequired) {
+		t.Fatal("accepted conflicting identities", err)
+	}
+}
+
 func TestRefreshCookieMaxAgePrecedesExpiresAndDoesNotExtendOnRestore(t *testing.T) {
 	a := refreshAdapter(t, func(*http.Request) (*http.Response, error) { t.Fatal("unexpected request"); return nil, nil })
 	s, _, j, _ := a.restore(testScope, refreshFixtureSession())

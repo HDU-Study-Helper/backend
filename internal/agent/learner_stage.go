@@ -168,7 +168,7 @@ func (s *Service) runLearner(ctx context.Context, owner string, req f.RunRequest
 			observer(c, r, state, output)
 		}
 	}
-	ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Validate: func(c context.Context, input f.OutputValidationInput) (*f.OutputValidationFailure, error) {
+	ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Normalize: normalizeJSONObject, Validate: func(c context.Context, input f.OutputValidationInput) (*f.OutputValidationFailure, error) {
 		_, checkErr := validateLearnerFinal(c, session, input.Output)
 		if checkErr == nil {
 			return nil, nil

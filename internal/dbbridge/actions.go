@@ -124,6 +124,24 @@ func (r *actionRepo) ChangeAction(ctx context.Context, s model.ActionScope, kind
 	})
 	return
 }
+
+// CompleteOwnerTodo allows an authenticated human user to mark their own public
+// todo complete directly from the web workspace without forging an agent run.
+func (r *actionRepo) CompleteOwnerTodo(ctx context.Context, owner, id string) (a model.PublicAction, err error) {
+	if owner == "" || id == "" {
+		return a, model.ErrInvalidArgument
+	}
+	err = r.db.transaction(ctx, func(tx pgx.Tx) error {
+		var n int
+		if e := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id=$1 AND NOT disabled FOR UPDATE`, owner).Scan(&n); e != nil {
+			return storageError(e)
+		}
+		var e error
+		a, e = scanAction(tx.QueryRow(ctx, `UPDATE public_actions SET status='complete',updated_at=CASE WHEN status='complete' THEN updated_at ELSE now() END WHERE owner_id=$1 AND id=$2 AND kind='todo' AND status IN ('open','complete') RETURNING `+actionCols, owner, id))
+		return e
+	})
+	return
+}
 func (r *actionRepo) ClaimAction(ctx context.Context) (j model.ClaimedAction, err error) {
 	err = r.db.transaction(ctx, func(tx pgx.Tx) error {
 		var owner, id string

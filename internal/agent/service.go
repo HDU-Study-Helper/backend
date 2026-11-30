@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 
 	f "academic/agent/framework"
@@ -74,13 +75,184 @@ func (s *Service) runRole(ctx context.Context, owner string, req f.RunRequest, a
 	}
 	switch a.Type {
 	case "chat":
-		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Validate: chatwire.ValidateOutput})
+		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Normalize: normalizeJSONObject, Validate: chatwire.ValidateOutput})
 	case "worker":
-		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Validate: validateWorkerFinal})
+		isChB := false
+		if src, ok := continuation.Current(ctx); ok && src.Channel == continuation.ChB {
+			isChB = true
+			ctx = f.WithInteractivePolicy(ctx, f.InteractivePolicy{
+				OwnerID:               owner,
+				ReasoningEffortByRole: map[string]string{"worker": "none"},
+			})
+		}
+		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Normalize: normalizeWorkerOutput(isChB), Validate: validateWorkerFinal})
 	case "trigger", "filter":
-		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Validate: validateJSONObjectFinal})
+		ctx = f.WithOutputValidation(ctx, f.OutputValidation{OwnerID: owner, AgentID: a.ID, MaxCorrections: 2, Normalize: normalizeJSONObject, Validate: validateJSONObjectFinal})
 	}
 	return s.Runtime.Run(ctx, owner, req)
+}
+
+// normalizeJSONObject deterministically extracts a single unambiguous JSON
+// object from a Markdown code fence or short wrapper prose, without mutating
+// malformed JSON or guessing when multiple objects exist.
+func normalizeJSONObject(raw string) string {
+	stripped := stripJSONCodeFence(raw)
+	if isValidJSONObject(stripped) {
+		return stripped
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	var found string
+	depth := 0
+	start := -1
+	inStr := false
+	escaped := false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if inStr {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			if depth > 0 {
+				inStr = true
+			}
+		case '{':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case '}':
+			if depth == 0 {
+				return raw
+			}
+			depth--
+			if depth == 0 && start >= 0 {
+				candidate := trimmed[start : i+1]
+				if found != "" || !isValidJSONObject(candidate) {
+					return raw
+				}
+				found = candidate
+				start = -1
+			}
+		}
+	}
+	if depth == 0 && found != "" {
+		return found
+	}
+	return raw
+}
+
+func isValidJSONObject(raw string) bool {
+	if !strings.HasPrefix(raw, "{") || !strings.HasSuffix(raw, "}") {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	return json.Valid([]byte(raw)) && json.Unmarshal([]byte(raw), &obj) == nil && obj != nil
+}
+
+// normalizeWorkerOutput applies JSON normalization and, for ChB runs where the
+// model returned a valid structured Worker result with summary/SUMMARY artifact
+// but omitted the top-level "text" field, deterministically populates "text" so
+// the runtime avoids a costly LLM correction round.
+func normalizeWorkerOutput(isChB bool) func(string) string {
+	return func(raw string) string {
+		s := normalizeJSONObject(raw)
+		if !isChB || !isValidJSONObject(s) {
+			return s
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(s), &obj); err != nil || obj == nil {
+			return s
+		}
+		if rawText, ok := obj["text"]; ok {
+			var txt string
+			if json.Unmarshal(rawText, &txt) == nil && strings.TrimSpace(txt) != "" {
+				return s
+			}
+		}
+		fallback := ""
+		if rawArtifacts, ok := obj["artifacts"]; ok {
+			var arts []struct {
+				Type string          `json:"type"`
+				Data json.RawMessage `json:"data"`
+			}
+			if json.Unmarshal(rawArtifacts, &arts) == nil {
+				for _, art := range arts {
+					if art.Type == "SUMMARY" {
+						var dataStr string
+						if json.Unmarshal(art.Data, &dataStr) == nil && strings.TrimSpace(dataStr) != "" {
+							fallback = strings.TrimSpace(dataStr)
+							break
+						}
+					}
+				}
+			}
+		}
+		if fallback == "" {
+			if rawSummary, ok := obj["summary"]; ok {
+				var sum string
+				if json.Unmarshal(rawSummary, &sum) == nil && strings.TrimSpace(sum) != "" {
+					fallback = strings.TrimSpace(sum)
+				}
+			}
+		}
+		if fallback == "" {
+			return s
+		}
+		encoded, err := json.Marshal(fallback)
+		if err != nil {
+			return s
+		}
+		obj["text"] = encoded
+		rebuilt, err := json.Marshal(obj)
+		if err != nil {
+			return s
+		}
+		return string(rebuilt)
+	}
+}
+
+// stripJSONCodeFence deterministically unwraps a single Markdown code fence
+// around an otherwise valid JSON object. It never extracts JSON from prose or
+// mutates malformed JSON, eliminating unnecessary format-correction LLM rounds.
+func stripJSONCodeFence(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") && json.Valid([]byte(trimmed)) {
+		return trimmed
+	}
+	if !strings.HasPrefix(trimmed, "```") || !strings.HasSuffix(trimmed, "```") {
+		return raw
+	}
+	nl := strings.IndexByte(trimmed, '\n')
+	if nl < 0 || nl >= len(trimmed)-3 {
+		return raw
+	}
+	lang := strings.TrimSpace(trimmed[3:nl])
+	if lang != "" && !strings.EqualFold(lang, "json") {
+		return raw
+	}
+	body := strings.TrimSpace(trimmed[nl+1 : len(trimmed)-3])
+	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") && json.Valid([]byte(body)) {
+		return body
+	}
+	return raw
 }
 
 // Role contracts are installed by this application host, never by the generic

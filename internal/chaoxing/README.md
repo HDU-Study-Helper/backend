@@ -19,6 +19,12 @@
 
 未支持：课程内失败的 exam-list、作业/考试题目及答案、提交、签到、刷任务点、附件下载/云盘、账号密码/短信/学校SSO、双因子登录、实时增量 changefeed。未知 Resource 返回 `contract.ErrUnsupported`。没有SQL、HTTP路由、后台 goroutine 或轮询循环；由中心层独立按能力调度、加密存储并写库。
 
+## 原连接续授权
+
+已连接的学习通账号可在授权失效后重新扫码。授权成功时，后端核对新旧会话中的平台账号，账号一致才在原连接上更新会话。课程实例 ID、已有归档、采集进度和停采名单随原连接保留。扫码取消、二维码过期或账号不一致时，原有会话保持原状。服务重启后需要重新获取二维码。
+
+接口位于 `/api/v1/platforms/connections/{id}/reauthorize`，使用 POST 开始，使用 POST `/{challenge_id}/poll` 检查结果，使用 DELETE `/{challenge_id}` 取消。后端和浏览器回归已验证原连接续授权，真实账号扫码仍待验证。已断开的旧连接会清除会话，原停采规则保留在旧连接上。
+
 ## 课程资料目录
 
 `material` 已加入 `Describe.Resources`，由现有 platform Worker 每轮读取一页并提交数据库；也可 POST `/api/v1/platforms/connections/{id}/sync`，body `{"resource":"material"}`，立即读取一页。课程定向同步参数当前仍仅支持 discussion，material 从账号课程列表逐课读取。

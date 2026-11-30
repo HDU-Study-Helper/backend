@@ -154,7 +154,7 @@ async function loadPlatforms(){
   const sources=await api('/platforms/sources');if(!platformCurrent(owner,epoch))return;
   platformDescriptors=sources.items;$('platformSources').replaceChildren();
   $('jwxtLoginForm').hidden=!sources.items.some(source=>source.source==='jwxt'&&source.password_login);
-  for(const source of sources.items){if(!source.qr_login)continue;const b=button('连接 '+source.name,()=>beginPlatform(source.source));$('platformSources').append(b);}
+  for(const source of sources.items){if(!source.qr_login)continue;const b=button((source.source==='chaoxing'?'新增连接 ':'连接 ')+source.name,()=>beginPlatform(source.source));$('platformSources').append(b);}
   const list=await api('/platforms/connections');if(!platformCurrent(owner,epoch))return;
   $('platformConnections').replaceChildren();
   for(const source of platformDescriptors){if(list.items.some(c=>c.user_id===owner&&c.source===source.source&&c.enabled))continue;const card=document.createElement('div');card.className='connection-card';const title=document.createElement('p');title.textContent=source.name+' · 未连接';const note=document.createElement('p');note.textContent='尚无启用的连接。'+(source.qr_login?'使用上方连接按钮扫码授权。':source.password_login?'使用上方教务登录表单授权。':'');card.append(title,note);$('platformConnections').append(card);}
@@ -164,6 +164,7 @@ async function loadPlatforms(){
    const label=document.createElement('p');label.textContent=name+' · '+stateName(c.state)+(c.error_code?' · '+c.error_code:'')+(source?.manual_sync_only?' · 仅手动采集':'');const connectionID=document.createElement('span');connectionID.className='connection-id';connectionID.textContent=c.id;label.append(connectionID);row.append(label);
    if((c.state==='pending'||c.state==='scanned')&&source?.qr_login)row.append(button('继续扫码',()=>resumePlatform(c.id)));
    if(c.enabled&&['chaoxing','mooc'].includes(c.source)&&['active','expired'].includes(c.state))row.append(button('刷新登录会话',async()=>{await api('/platforms/connections/'+encodeURIComponent(c.id)+'/refresh-session','POST');if(platformCurrent(owner,epoch)){await loadPlatforms();platformInfo('登录会话已验证并刷新；采集进度保留。');}}));
+   if(c.enabled&&c.source==='chaoxing'&&source?.qr_login&&['active','expired'].includes(c.state))row.append(button('在原连接重新扫码',()=>beginPlatform(c.source,c.id)));
    if(c.enabled&&c.state==='active'){
     if(c.source==='jwxt'){
      const year=document.createElement('input');year.type='number';year.min='2000';year.max='2100';year.setAttribute('aria-label','教务学年起始年份');year.style.width='110px';
@@ -187,12 +188,48 @@ async function loadPlatforms(){
 }
 $('jwxtLoginForm').onsubmit=event=>{event.preventDefault();action(async()=>{if(!current)return;const owner=current.id,epoch=platformEpoch;const username=$('jwxtUsername').value,password=$('jwxtPassword').value;$('jwxtPassword').value='';platformInfo('正在登录杭电教务…');try{await api('/platforms/jwxt/login','POST',{username,password});if(!platformCurrent(owner,epoch))return;$('jwxtLoginForm').reset();platformInfo('教务会话已加密保存，定时采集已关闭。请选择学年、学期并手动获取数据。');await loadPlatforms();await loadPreviewOverview();}catch(e){if(platformCurrent(owner,epoch))platformInfo('教务登录未完成：'+e.message);}});};
 function stopPlatformAuth(){clearTimeout(platformTimer);platformTimer=null;platformActive=null;$('platformAuth').hidden=true;$('platformQR').hidden=true;$('platformQR').removeAttribute('src');}
-async function beginPlatform(source){if(!current)return;if(platformActive){platformInfo('请先完成或取消当前平台扫码登录。');return;}const owner=current.id,epoch=platformEpoch;try{const result=await api('/platforms/'+encodeURIComponent(source)+'/auth','POST');if(!platformCurrent(owner,epoch))return;platformActive={id:result.connection.id,owner,epoch};showPlatformAuth(platformActive,result.auth);await loadPlatforms();}catch(e){if(platformCurrent(owner,epoch))platformInfo(e.message);}}
-function showPlatformAuth(link,result){if(platformActive!==link||!platformCurrent(link.owner,link.epoch))return;$('platformAuth').hidden=false;$('platformAuthState').textContent={pending:'请使用平台官方 App 扫码。',scanned:'已扫码，请在 App 中确认。',authorized:'登录成功，后台开始拉取数据。',expired:'二维码已过期，请重新连接。'}[result.status]||result.status;if(result.status==='pending'||result.status==='scanned'){if(result.qr_image&&/^data:image\/(png|jpeg);base64,/.test(result.qr_image)){$('platformQR').src=result.qr_image;$('platformQR').hidden=false;}const delay=Number.isFinite(result.poll_after_ms)?Math.min(30000,Math.max(2000,result.poll_after_ms)):3000;platformTimer=setTimeout(()=>pollPlatformAuth(link),delay);}else{stopPlatformAuth();loadPlatforms();}}
+async function beginPlatform(source,connection){
+ if(!current)return;
+ if(platformActive){platformInfo('请先完成或取消当前平台扫码登录。');return;}
+ const owner=current.id,epoch=platformEpoch;
+ try{
+  const path=connection?'/platforms/connections/'+encodeURIComponent(connection)+'/reauthorize':'/platforms/'+encodeURIComponent(source)+'/auth';
+  const result=await api(path,'POST');
+  if(!platformCurrent(owner,epoch))return;
+  if(connection&&(result.connection.id!==connection||!result.challenge_id))throw Error('服务未返回原连接的续授权请求。');
+  platformActive={id:result.connection.id,challenge:result.challenge_id,owner,epoch};
+  showPlatformAuth(platformActive,result.auth);
+  await loadPlatforms();
+ }catch(e){if(platformCurrent(owner,epoch))platformInfo(e.message);}
+}
+function showPlatformAuth(link,result){if(platformActive!==link||!platformCurrent(link.owner,link.epoch))return;$('platformAuth').hidden=false;$('platformAuthState').textContent={pending:'请使用平台官方 App 扫码。',scanned:'已扫码，请在 App 中确认。',authorized:link.challenge?'原连接已续授权。':'登录成功。',expired:'二维码已过期，请重新连接。'}[result.status]||result.status;if(result.status==='pending'||result.status==='scanned'){if(result.qr_image&&/^data:image\/(png|jpeg);base64,/.test(result.qr_image)){$('platformQR').src=result.qr_image;$('platformQR').hidden=false;}const delay=Number.isFinite(result.poll_after_ms)?Math.min(30000,Math.max(2000,result.poll_after_ms)):3000;platformTimer=setTimeout(()=>pollPlatformAuth(link),delay);}else{if(result.status==='authorized'&&link.challenge)platformInfo('原连接已续授权，课程与停采设置已保留。');stopPlatformAuth();loadPlatforms();}}
 async function resumePlatform(id){if(!current)return;if(platformActive){platformInfo('请先完成或取消当前扫码登录。');return;}platformActive={id,owner:current.id,epoch:platformEpoch};await pollPlatformAuth(platformActive);}
-async function pollPlatformAuth(link){platformTimer=null;if(platformActive!==link||!platformCurrent(link.owner,link.epoch))return;try{const result=await api('/platforms/connections/'+encodeURIComponent(link.id)+'/auth');showPlatformAuth(link,result);}catch(e){if(platformActive===link&&platformCurrent(link.owner,link.epoch)){platformInfo(e.message);platformTimer=setTimeout(()=>pollPlatformAuth(link),3000);}}}
+function platformAuthPath(link){
+ const base='/platforms/connections/'+encodeURIComponent(link.id);
+ return link.challenge?base+'/reauthorize/'+encodeURIComponent(link.challenge):base;
+}
+async function pollPlatformAuth(link){
+ platformTimer=null;
+ if(platformActive!==link||!platformCurrent(link.owner,link.epoch))return;
+ try{
+  const path=platformAuthPath(link);
+  const result=link.challenge?await api(path+'/poll','POST'):await api(path+'/auth');
+  showPlatformAuth(link,result);
+ }catch(e){
+  if(platformActive!==link||!platformCurrent(link.owner,link.epoch))return;
+  platformInfo(e.message);
+  if(link.challenge&&e.code==='account_mismatch'){stopPlatformAuth();return;}
+  platformTimer=setTimeout(()=>pollPlatformAuth(link),3000);
+ }
+}
 $('platformRefresh').onclick=()=>action(()=>loadPlatforms());
-$('platformCancel').onclick=()=>action(async()=>{const link=platformActive;if(!link)return;await api('/platforms/connections/'+encodeURIComponent(link.id),'DELETE');if(platformCurrent(link.owner,link.epoch)){stopPlatformAuth();await loadPlatforms();}});
+$('platformCancel').onclick=()=>action(async()=>{
+ const link=platformActive;
+ if(!link)return;
+ stopPlatformAuth();
+ try{await api(platformAuthPath(link),'DELETE');}
+ finally{if(platformCurrent(link.owner,link.epoch))await loadPlatforms();}
+});
 // Preview reads archive APIs; only the reply-users refresh button explicitly fetches upstream.
 // Epoch and request counters reject stale responses.
 let previewEpoch=0,previewOverviewRequest=0,previewRecordsRequest=0,previewCoursesRequest=0,previewTimer=null;

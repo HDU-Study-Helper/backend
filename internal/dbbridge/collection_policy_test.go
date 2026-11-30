@@ -161,6 +161,44 @@ func TestPostgresCollectionPolicyVersionsIsolationAndRetention(t *testing.T) {
 	}
 }
 
+func TestPostgresCollectionPolicySurvivesSessionRenewal(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	owner := fixtureUser(t, db, "policy-renewal", model.RoleUser)
+	id := activeAcademicConnection(t, db, owner.ID, "chaoxing")
+	offering := policyFixture(t, db, owner.ID, id, "chaoxing", "course", "class", "")
+	saved, err := db.SaveCollectionPolicy(ctx, owner.ID, 0, []string{offering.ID})
+	must(t, err)
+	p := db.Platforms()
+	scope := model.DWSScope{UserID: owner.ID, ConnectionID: id}
+	lease, err := p.Acquire(ctx, scope)
+	must(t, err)
+	defer p.Release(ctx, lease)
+	must(t, p.Commit(ctx, lease, "assignment", nil, []byte("fixture-old"), []byte("fixture-cursor")))
+	must(t, p.Fail(ctx, lease, "auth_required"))
+	state, err := p.Load(ctx, lease, "assignment")
+	must(t, err)
+	if state.Connection.State != "expired" {
+		t.Fatal("fixture must be expired")
+	}
+	must(t, p.SaveAuth(ctx, lease, []byte("fixture-replacement"), "active", time.Now().Add(time.Minute)))
+	state, err = p.Load(ctx, lease, "assignment")
+	must(t, err)
+	if state.Connection.ID != id || state.Connection.State != "active" || string(state.Cursor) != "fixture-cursor" {
+		t.Fatal("renewal changed connection identity or cursor")
+	}
+	current, err := db.CollectionPolicy(ctx, owner.ID)
+	must(t, err)
+	if !reflect.DeepEqual(saved, current) {
+		t.Fatal("renewal changed the stop-collection settings")
+	}
+	list, err := db.Academic().Offerings(ctx, owner.ID, model.AcademicQuery{ConnectionID: id, CourseRef: offering.CourseRef})
+	must(t, err)
+	if len(list) != 1 || list[0].ID != offering.ID {
+		t.Fatal("renewal changed the offering ID used by the frontend")
+	}
+}
+
 func TestPostgresCollectionPolicyConcurrentVersion(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()

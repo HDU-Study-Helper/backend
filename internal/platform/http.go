@@ -60,6 +60,31 @@ func (s *Service) Routes() http.Handler {
 		httpkit.WriteJSON(w, 201, map[string]any{"connection": c, "auth": authDTO(a)})
 	})
 	r.Route("/connections/{connection}", func(r chi.Router) {
+		r.Post("/reauthorize", func(w http.ResponseWriter, r *http.Request) {
+			c, auth, challenge, err := s.BeginReauthorization(r.Context(), requestScope(r))
+			if err != nil {
+				failHTTP(w, r, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			httpkit.WriteJSON(w, 200, map[string]any{"connection": c, "auth": authDTO(auth), "challenge_id": challenge})
+		})
+		r.Post("/reauthorize/{challenge}/poll", func(w http.ResponseWriter, r *http.Request) {
+			auth, err := s.Reauthorization(r.Context(), requestScope(r), chi.URLParam(r, "challenge"))
+			if err != nil {
+				failHTTP(w, r, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			httpkit.WriteJSON(w, 200, authDTO(auth))
+		})
+		r.Delete("/reauthorize/{challenge}", func(w http.ResponseWriter, r *http.Request) {
+			if err := s.CancelReauthorization(r.Context(), requestScope(r), chi.URLParam(r, "challenge")); err != nil {
+				failHTTP(w, r, err)
+				return
+			}
+			w.WriteHeader(204)
+		})
 		r.Post("/refresh-session", func(w http.ResponseWriter, r *http.Request) {
 			connection, err := s.RefreshSession(r.Context(), requestScope(r))
 			if err != nil {
@@ -252,6 +277,9 @@ func failHTTP(w http.ResponseWriter, r *http.Request, e error) {
 		code, status = "invalid_argument", 400
 	case errors.Is(e, contract.ErrUnsupported):
 		status = 422
+	case errors.Is(e, contract.ErrAccountMismatch):
+		httpkit.Error(w, r, 409, "account_mismatch", "请使用原先连接的学习通账号扫码。")
+		return
 	case errors.Is(e, contract.ErrAuthRequired):
 		status = 409
 	case errors.Is(e, contract.ErrRateLimited), errors.Is(e, contract.ErrVerificationRequired):

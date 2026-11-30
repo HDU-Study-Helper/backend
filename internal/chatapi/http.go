@@ -26,6 +26,15 @@ type API struct {
 	Actions model.ActionRepository
 }
 
+type ownerTodoCompleter interface {
+	CompleteOwnerTodo(context.Context, string, string) (model.PublicAction, error)
+}
+
+type turnResponse struct {
+	model.ChatTurn
+	Trace *TurnTrace `json:"trace,omitempty"`
+}
+
 func (a API) Routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -51,10 +60,29 @@ func (a API) Routes() http.Handler {
 			return
 		}
 		q, e := a.Agent.PendingQuestions(r.Context(), u.ID, c.ChB, id)
-		respond(w, r, 200, map[string]any{"turns": turns, "pending_questions": q}, e)
+		out := map[string]any{"turns": turns, "pending_questions": q}
+		if active, hist := defaultTraces.snapshot(u.ID, id); active != nil || len(hist) > 0 {
+			if active != nil {
+				out["active_trace"] = active
+			}
+			if len(hist) > 0 {
+				out["turn_traces"] = hist
+			}
+		}
+		respond(w, r, 200, out, e)
 	})
 	r.Post("/threads/{thread}/messages", a.turn(false))
 	r.Post("/threads/{thread}/answers", a.turn(true))
+	r.Post("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
+		u, _ := httpkit.CurrentUser(r.Context())
+		completer, ok := a.Actions.(ownerTodoCompleter)
+		if !ok {
+			respond(w, r, 200, nil, model.ErrUnsupported)
+			return
+		}
+		out, e := completer.CompleteOwnerTodo(r.Context(), u.ID, chi.URLParam(r, "id"))
+		respond(w, r, 200, out, e)
+	})
 	r.Get("/silent-questions", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := httpkit.CurrentUser(r.Context())
 		q, e := a.Agent.PendingQuestions(r.Context(), u.ID, c.ChA, "")
@@ -168,6 +196,16 @@ func (a API) turn(answer bool) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithCancel(c.WithSource(r.Context(), u.ID, c.ChB, thread))
 		defer cancel()
+		defaultTraces.start(u.ID, thread, t.ID)
+		ctx = f.WithRunObserver(ctx, func(ev f.RunTraceEvent) {
+			defaultTraces.record(u.ID, thread, ev)
+		})
+		var doneTrace *TurnTrace
+		defer func() {
+			if doneTrace == nil {
+				defaultTraces.finish(u.ID, thread, t.ID)
+			}
+		}()
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -265,12 +303,13 @@ func (a API) turn(answer bool) http.HandlerFunc {
 			respond(w, r, 500, nil, finishErr)
 			return
 		}
+		doneTrace = defaultTraces.finish(u.ID, thread, t.ID)
 		t.RunID, t.Output, t.Error = result.RunID, raw, code
 		t.State = "completed"
 		if e != nil {
 			t.State = "failed"
 		}
-		respond(w, r, 200, t, e)
+		respond(w, r, 200, turnResponse{ChatTurn: t, Trace: doneTrace}, e)
 	}
 }
 func respond(w http.ResponseWriter, r *http.Request, status int, v any, e error) {

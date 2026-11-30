@@ -14,6 +14,22 @@ import (
 const refreshHome = "https://i.chaoxing.com"
 
 var _ contract.SessionRefresher = (*adapter)(nil)
+var _ contract.SessionIdentity = (*adapter)(nil)
+
+func (a *adapter) AccountIdentity(scope contract.Scope, session contract.Session) (string, error) {
+	s, _, _, err := a.restore(scope, session)
+	if err != nil {
+		return "", err
+	}
+	if !s.Authorized {
+		return "", contract.ErrAuthRequired
+	}
+	identity, err := refreshIdentity(s.Cookies)
+	if err != nil || identity == "" {
+		return "", contract.ErrAuthRequired
+	}
+	return identity, nil
+}
 
 // RefreshSession revisits the official existing-login entry points, collecting
 // server-issued cookies, then verifies access to the existing course endpoint.

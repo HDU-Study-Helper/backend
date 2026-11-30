@@ -25,13 +25,14 @@ type Service struct {
 	adapters map[string]contract.Adapter
 	qrMu     sync.Mutex
 	qr       map[model.DWSScope]contract.AuthResult
+	renewals map[model.DWSScope]reauthorization
 }
 
 func New(repo model.PlatformRepository, vault *credential.Vault, adapters []contract.Adapter) (*Service, error) {
 	if repo == nil || vault == nil {
 		return nil, model.ErrInvalidArgument
 	}
-	s := &Service{repo: repo, vault: vault, adapters: map[string]contract.Adapter{}, qr: map[model.DWSScope]contract.AuthResult{}}
+	s := &Service{repo: repo, vault: vault, adapters: map[string]contract.Adapter{}, qr: map[model.DWSScope]contract.AuthResult{}, renewals: map[model.DWSScope]reauthorization{}}
 	for _, a := range adapters {
 		if a == nil {
 			return nil, model.ErrInvalidArgument
@@ -491,6 +492,7 @@ func (s *Service) Disconnect(ctx context.Context, scope model.DWSScope) error {
 	}
 	s.qrMu.Lock()
 	delete(s.qr, scope)
+	delete(s.renewals, scope)
 	s.qrMu.Unlock()
 	return nil
 }

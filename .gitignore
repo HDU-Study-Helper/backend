@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /bin/
+/.build/
 /reports/
 /backups/
 __pycache__/

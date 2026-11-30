@@ -103,9 +103,9 @@ func (s *SettingsManager) build(config Settings) (map[string]f.ModelProvider, f.
 	names := map[string]bool{}
 	for _, p := range config.Providers {
 		switch p.DefaultReasoningEffort {
-		case "", "off", "low", "high", "max":
+		case "", "off", "none", "low", "high", "max":
 		default:
-			return nil, nil, f.Fail("INVALID_ARGUMENT", "默认思考强度请选择不指定、关闭、low、high 或 max")
+			return nil, nil, f.Fail("INVALID_ARGUMENT", "默认思考强度请选择不指定、关闭、none、low、high 或 max")
 		}
 		if p.APIProtocol != "" && p.APIProtocol != "chat_completions" && p.APIProtocol != "responses" {
 			return nil, nil, f.Fail("INVALID_ARGUMENT", "模型接口协议只能是 Chat Completions 或 Responses")

@@ -11,3 +11,9 @@ import "context"
 type SessionRefresher interface {
 	RefreshSession(context.Context, Scope, Session) (Session, error)
 }
+
+// SessionIdentity compares upstream accounts during reauthorization. Its return
+// value is private to the host and must never be returned by an API or logged.
+type SessionIdentity interface {
+	AccountIdentity(Scope, Session) (string, error)
+}

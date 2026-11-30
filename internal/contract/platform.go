@@ -11,6 +11,7 @@ import (
 var (
 	ErrUnsupported          = errors.New("unsupported")
 	ErrAuthRequired         = errors.New("auth_required")
+	ErrAccountMismatch      = errors.New("account_mismatch")
 	ErrParse                = errors.New("parse_failed")
 	ErrRateLimited          = errors.New("rate_limited")
 	ErrVerificationRequired = errors.New("verification_required")
