@@ -12,10 +12,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Routes is mounted beneath /api/v1. Only login is public.
+// Routes is mounted beneath /api/v1. Registration and login are public.
 func (s *Service) Routes() http.Handler {
 	r := chi.NewRouter()
 	r.Post("/auth/login", s.login)
+	r.Post("/auth/register", s.register)
 	r.Group(func(r chi.Router) {
 		r.Use(s.Middleware)
 		r.Get("/auth/me", s.me)
@@ -46,13 +47,14 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Username string `json:"username"`
+		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
 	if httpkit.DecodeJSON(w, r, &in) != nil {
 		return
 	}
 	// Every decoded login performs bcrypt, including unknown users and invalid input.
-	u, err := s.repo.GetByUsername(r.Context(), in.Username)
+	u, err := s.loginUser(r, in.Username, in.Email)
 	hash := s.dummy
 	if err == nil && u.PasswordHash != "" {
 		hash = []byte(u.PasswordHash)
@@ -62,8 +64,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err != nil || compare != nil || u.Disabled || !validUsername(in.Username) || len(in.Password) == 0 || len(in.Password) > 72 {
-		httpkit.Error(w, r, 401, "unauthenticated", "用户名或密码错误")
+	if err != nil || compare != nil || u.Disabled || len(in.Password) == 0 || len(in.Password) > 72 {
+		httpkit.Error(w, r, 401, "unauthenticated", "登录账号或密码错误")
 		return
 	}
 	session, e := token()
@@ -79,7 +81,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	if e = s.repo.CreateSession(r.Context(), model.Session{Hash: tokenHash(session), UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(s.cfg.SessionTTL), ExpectedPasswordHash: u.PasswordHash}); e != nil {
 		if errors.Is(e, model.ErrUnauthenticated) || errors.Is(e, model.ErrNotFound) {
-			httpkit.Error(w, r, 401, "unauthenticated", "用户名或密码错误")
+			httpkit.Error(w, r, 401, "unauthenticated", "登录账号或密码错误")
 		} else {
 			s.fail(w, r, e)
 		}
@@ -89,7 +91,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	if e != nil || u.Disabled {
 		_ = s.repo.DeleteSession(r.Context(), tokenHash(session))
 		if e == nil || errors.Is(e, model.ErrUnauthenticated) || errors.Is(e, model.ErrNotFound) {
-			httpkit.Error(w, r, 401, "unauthenticated", "用户名或密码错误")
+			httpkit.Error(w, r, 401, "unauthenticated", "登录账号或密码错误")
 		} else {
 			s.fail(w, r, e)
 		}

@@ -1,5 +1,7 @@
 # 第一版接口规范 v0.1
 
+现行账号 API 包含同源邮箱注册、邮箱登录和兼容旧账号的用户名登录。新账号固定为普通用户，邮箱仅作登录标识。字段、状态码及迁移见 [用户 API](README.md#用户-api)。
+
 本文件是完整目标接口语义规范，共享数据对象与端口输入输出见 `DATA-MODELS.md`。当前 v0.1 实际交付为 README 的用户管理、DWS 专用路由、bridge Demo 和 dbbridge Repository；DWS 专用 HTTP 契约见 `internal/dws/README.md`。本文件的通用平台/Agent/Handle 签名与学业路由仍为后续草案，不代表已经实现。v0.1 用户认证为本地用户名密码 + PostgreSQL hash-only Cookie Session，所有写请求要求同源 Origin 与会话 CSRF；管理员权限在可信服务端判定。
 
 ## 1. 总体约定

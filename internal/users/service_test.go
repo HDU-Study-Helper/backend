@@ -31,7 +31,7 @@ func newMemory() *memoryRepo {
 }
 func (m *memoryRepo) Create(_ context.Context, u model.User) (model.User, error) {
 	for _, v := range m.users {
-		if v.Username == u.Username {
+		if v.Username == u.Username || (u.Email != "" && v.Email == u.Email) {
 			return model.User{}, model.ErrConflict
 		}
 	}
@@ -50,6 +50,14 @@ func (m *memoryRepo) GetByID(_ context.Context, id string) (model.User, error) {
 func (m *memoryRepo) GetByUsername(_ context.Context, name string) (model.User, error) {
 	for _, u := range m.users {
 		if u.Username == name {
+			return u, nil
+		}
+	}
+	return model.User{}, model.ErrNotFound
+}
+func (m *memoryRepo) GetByEmail(_ context.Context, email string) (model.User, error) {
+	for _, u := range m.users {
+		if u.Email == email {
 			return u, nil
 		}
 	}

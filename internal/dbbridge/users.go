@@ -42,6 +42,12 @@ func lockUsers(ctx context.Context, tx pgx.Tx) error {
 }
 
 func insertUser(ctx context.Context, tx pgx.Tx, u model.User) (model.User, error) {
+	if u.Email != "" {
+		return scanUser(tx.QueryRow(ctx, `INSERT INTO users
+			(id, username, email, display_name, password_hash, role, disabled, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp()) RETURNING `+userColumns,
+			u.ID, u.Username, u.Email, u.DisplayName, u.PasswordHash, u.Role, u.Disabled))
+	}
 	return scanUser(tx.QueryRow(ctx, `INSERT INTO users
 		(id, username, display_name, password_hash, role, disabled, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()) RETURNING `+userColumns,
@@ -82,6 +88,13 @@ func (r *users) GetByUsername(ctx context.Context, username string) (model.User,
 		return model.User{}, model.ErrInvalidArgument
 	}
 	return scanUser(r.db.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE username=$1`, username))
+}
+
+func (r *users) GetByEmail(ctx context.Context, email string) (model.User, error) {
+	if !validUserText(email, 254, true) {
+		return model.User{}, model.ErrInvalidArgument
+	}
+	return scanUser(r.db.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE email=$1`, email))
 }
 
 func (r *users) List(ctx context.Context, limit int, after string) ([]model.User, error) {
@@ -221,7 +234,7 @@ func (r *users) BootstrapAdmin(ctx context.Context, u model.User) (model.User, b
 			return err
 		}
 		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE role='admin')`).Scan(&exists); err != nil {
 			return storageError(err)
 		}
 		var err error

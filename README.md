@@ -59,7 +59,7 @@ export BOOTSTRAP_ADMIN_PASSWORD
 go run ./cmd/api
 ```
 
-打开 `http://127.0.0.1:2610/admin` 登录管理用户。`GET /api/v1/health` 返回 `{"status":"ok"}`，它是存活检查。服务启动会通过 dbbridge 显式迁移并验证数据库连接。已有任何用户时 Bootstrap 不会增加管理员或覆盖密码；后续启动移除 Bootstrap 环境变量即可。
+打开 `http://127.0.0.1:2610/admin` 登录管理用户。`GET /api/v1/health` 返回 `{"status":"ok"}`，它是存活检查。服务启动会通过 dbbridge 显式迁移并验证数据库连接。Bootstrap 只在数据库没有管理员时创建第一个管理员，已有的普通用户不影响此操作。后续启动移除 Bootstrap 环境变量即可。
 
 初次迁移创建 users、sessions、DWS 连接/群/租约/水位/消息当前记录/附件/任务及迁移账本，消息与水位同事务提交。PostgreSQL 仅绑定 `127.0.0.1:5432`；卷保存数据。停止服务用 Ctrl+C，停止数据库用 `sudo docker compose down`，不带 `-v` 保留数据。
 
@@ -90,7 +90,8 @@ go run ./cmd/api
 
 | 方法 | 路径 | 权限/输入 |
 |---|---|---|
-| POST | `/auth/login` | `{username,password}` → 用户及 Cookie |
+| POST | `/auth/register` | `{email,username,password}` → `201 {"registered":true}`，创建普通账号 |
+| POST | `/auth/login` | `{email,password}` 或兼容旧客户端的 `{username,password}` → 用户及 Cookie |
 | GET | `/auth/me` | 当前登录用户 |
 | POST | `/auth/logout` | 当前会话，204 |
 | POST | `/auth/password` | `{current_password,password}`，撤销所有会话，204 |
@@ -98,7 +99,9 @@ go run ./cmd/api
 | GET/PUT/DELETE | `/users/{id}` | admin；更新 display_name/password/role/disabled，用户名不可改 |
 | POST | `/bridge/demo` | 当前用户；`{payload:{任意小型JSON}}` → v1 demo.echo |
 
-用户名3–32位 ASCII 字母数字及 `_.-`，首位字母数字；显示名1–80字；密码12–72字节；role 为 admin/user。禁用、角色或密码变更撤销会话。不能删除、禁用或降级最后可用管理员。无公开注册、密码找回、邮箱验证或 OAuth。
+用户名3–32位 ASCII 字母数字及 `_.-`，首位字母数字；显示名1–80字；密码12–72字节，使用 bcrypt 保存；role 为 admin/user。禁用、角色或密码变更撤销会话。不能删除、禁用或降级最后可用管理员。
+
+注册和登录要求同源 Origin，分别按来源地址限流。注册仅校验邮箱格式，不查询邮件域名或发送验证邮件。邮箱去首尾空格并转换为小写，数据库迁移 v21 添加唯一索引；旧账号可以没有邮箱，也可继续用原用户名登录。邮箱或用户名重复返回 `409`。目前没有邮箱找回密码功能。
 
 ## DWS 首次连接
 

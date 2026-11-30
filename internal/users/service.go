@@ -39,11 +39,12 @@ type bucket struct {
 	until time.Time
 }
 type Service struct {
-	repo     model.UserRepository
-	cfg      Config
-	dummy    []byte
-	mu       sync.Mutex
-	attempts map[string]bucket
+	repo          model.UserRepository
+	cfg           Config
+	dummy         []byte
+	mu            sync.Mutex
+	attempts      map[string]bucket
+	registrations map[string]bucket
 }
 
 func New(repo model.UserRepository, cfg Config) (*Service, error) {
@@ -82,7 +83,7 @@ func New(repo model.UserRepository, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, errors.New("users: password initialization failed")
 	}
-	return &Service{repo: repo, cfg: cfg, dummy: dummy, attempts: make(map[string]bucket)}, nil
+	return &Service{repo: repo, cfg: cfg, dummy: dummy, attempts: make(map[string]bucket), registrations: make(map[string]bucket)}, nil
 }
 
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$`)
@@ -204,6 +205,10 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 	})
 }
 func (s *Service) allowLogin(r *http.Request) bool {
+	return s.allowAttempt(r, s.attempts)
+}
+
+func (s *Service) allowAttempt(r *http.Request, attempts map[string]bucket) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -211,14 +216,14 @@ func (s *Service) allowLogin(r *http.Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	for key, v := range s.attempts {
+	for key, v := range attempts {
 		if !now.Before(v.until) {
-			delete(s.attempts, key)
+			delete(attempts, key)
 		}
 	}
-	b, exists := s.attempts[host]
+	b, exists := attempts[host]
 	if !exists {
-		if len(s.attempts) >= 4096 {
+		if len(attempts) >= 4096 {
 			return false
 		}
 		b.until = now.Add(s.cfg.LoginWindow)
@@ -227,7 +232,7 @@ func (s *Service) allowLogin(r *http.Request) bool {
 		return false
 	}
 	b.count++
-	s.attempts[host] = b
+	attempts[host] = b
 	return true
 }
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {

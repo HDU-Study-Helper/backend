@@ -28,6 +28,7 @@ const (
 type User struct {
 	ID           string    `json:"id"`
 	Username     string    `json:"username"`
+	Email        string    `json:"-"`
 	DisplayName  string    `json:"display_name"`
 	PasswordHash string    `json:"-"`
 	Role         Role      `json:"role"`
@@ -56,6 +57,7 @@ type UserRepository interface {
 	Create(context.Context, User) (User, error)
 	GetByID(context.Context, string) (User, error)
 	GetByUsername(context.Context, string) (User, error)
+	GetByEmail(context.Context, string) (User, error)
 	List(context.Context, int, string) ([]User, error)
 	Update(context.Context, string, UserUpdate) (User, error)
 	Delete(context.Context, string) error
