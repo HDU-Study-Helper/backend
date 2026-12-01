@@ -35,6 +35,7 @@ import (
 type App struct {
 	academic       *academic.Service
 	control        *runcontrol.Service
+	onboarding     *onboardingCoordinator
 	schedules      *schedule.Service
 	refresh        *scheduler.Task
 	actionExecutor *actions.Executor
@@ -173,8 +174,17 @@ func NewWithTrigger(ctx context.Context, cfg Config, handler trigger.Handler) (*
 		}
 		return 600, int(cfg.DWSPollInterval / time.Second)
 	}
+	var obPlatforms onboardingPlatforms
+	if ps != nil {
+		obPlatforms = ps
+	}
+	var obDWS onboardingDWS
+	if ds != nil {
+		obDWS = ds
+	}
+	app.onboarding = newOnboardingCoordinator(obPlatforms, obDWS, newRunControlOnboardingAdapter(control), app.refresh, cfg.APIOnly)
 	app.schedules = schedules
-	app.handler = routerWithAcademic(us, ds, app.schedules, inspect, console, app.refresh, app.schedules, control, app.academic, ps)
+	app.handler = routerWithOnboarding(us, ds, app.schedules, inspect, console, app.refresh, app.schedules, control, app.academic, app.onboarding, ps)
 	ok = true
 	return app, nil
 }
@@ -205,6 +215,9 @@ func (a *App) Run(ctx context.Context) error {
 	server := &http.Server{Handler: a.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 0, IdleTimeout: 60 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if a.onboarding != nil {
+		a.onboarding.SetBaseContext(runCtx)
+	}
 	var workers chan error
 	workerCount := 0
 	if a.actionExecutor != nil && !a.config.APIOnly {
@@ -306,6 +319,17 @@ func (a *App) Run(ctx context.Context) error {
 		case <-shutdownCtx.Done():
 			workerCount = 0
 			runErr = errors.New("worker shutdown timed out")
+		}
+	}
+	if a.onboarding != nil {
+		done := make(chan struct{})
+		go func() {
+			a.onboarding.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-shutdownCtx.Done():
 		}
 	}
 	slog.Info("API stopped")

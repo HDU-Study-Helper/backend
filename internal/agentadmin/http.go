@@ -2,7 +2,6 @@ package agentadmin
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,9 +15,6 @@ import (
 	"academic/backend/internal/model"
 	"github.com/go-chi/chi/v5"
 )
-
-//go:embed agents.html
-var page embed.FS
 
 type Console struct {
 	ChatStore model.ChatStore
@@ -45,13 +41,6 @@ func New(ctx context.Context, repo f.Repository, adminRepo model.AgentAdminRepos
 	}
 	service.Runtime.Resolver = settings
 	return &Console{Service: service, Settings: settings, repo: repo, adminRepo: adminRepo, users: users}, nil
-}
-func (*Console) Page(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-	raw, _ := page.ReadFile("agents.html")
-	_, _ = w.Write(raw)
 }
 func (c *Console) Routes() http.Handler {
 	r := chi.NewRouter()

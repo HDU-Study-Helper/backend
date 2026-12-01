@@ -448,51 +448,82 @@ func (s *Service) Poll(ctx context.Context) bool {
 			if ctx.Err() != nil {
 				return true
 			}
-			model.RefreshConnection(ctx, "dws")
-			scope := model.DWSScope{UserID: c.UserID, ConnectionID: c.ID}
-			pending, err := s.repo.ListPendingJobs(ctx, scope, 100)
-			if err != nil {
-				failed = true
-				model.RefreshFailure(ctx, "dws", "pending_jobs_failed")
-			} else {
-				for _, j := range pending {
-					err := s.Sync(ctx, scope, j.GroupID, j.ID)
-					code := ""
-					if err != nil {
-						failed = true
-						code = safeCode(err)
-					}
-					model.RefreshAttempt(ctx, "dws", code)
-				}
-			}
-			groups, err := s.repo.ListGroups(ctx, scope)
-			if err != nil {
-				failed = true
-				model.RefreshFailure(ctx, "dws", "group_list_failed")
-				continue
-			}
-			for _, g := range groups {
-				if ctx.Err() != nil {
-					return true
-				}
-				job, err := s.repo.CreateJob(ctx, scope, g.ID)
-				if err != nil {
-					failed = true
-					model.RefreshFailure(ctx, "dws", "job_create_failed")
-					continue
-				}
-				err = s.Sync(ctx, scope, g.ID, job.ID)
-				code := ""
-				if err != nil {
-					failed = true
-					code = safeCode(err)
-				}
-				model.RefreshAttempt(ctx, "dws", code)
-			}
+			failed = s.pollConnection(ctx, c) || failed
 		}
 		if len(connections) < 100 {
 			return failed
 		}
 		after = connections[len(connections)-1].ID
 	}
+}
+
+// PollOwner performs one scan limited strictly to one user's enabled, active DWS connections.
+func (s *Service) PollOwner(ctx context.Context, owner string) bool {
+	if owner == "" {
+		return true
+	}
+	s.workerMu.Lock()
+	defer s.workerMu.Unlock()
+	s.pruneLinks()
+	connections, err := s.repo.ListConnections(ctx, owner)
+	if err != nil {
+		model.RefreshFailure(ctx, "dws", "target_list_failed")
+		return true
+	}
+	failed := false
+	for _, c := range connections {
+		if ctx.Err() != nil {
+			return true
+		}
+		if !c.Enabled || c.State != "active" {
+			continue
+		}
+		failed = s.pollConnection(ctx, c) || failed
+	}
+	return failed
+}
+
+func (s *Service) pollConnection(ctx context.Context, c model.DWSConnection) bool {
+	failed := false
+	model.RefreshConnection(ctx, "dws")
+	scope := model.DWSScope{UserID: c.UserID, ConnectionID: c.ID}
+	pending, err := s.repo.ListPendingJobs(ctx, scope, 100)
+	if err != nil {
+		failed = true
+		model.RefreshFailure(ctx, "dws", "pending_jobs_failed")
+	} else {
+		for _, j := range pending {
+			err := s.Sync(ctx, scope, j.GroupID, j.ID)
+			code := ""
+			if err != nil {
+				failed = true
+				code = safeCode(err)
+			}
+			model.RefreshAttempt(ctx, "dws", code)
+		}
+	}
+	groups, err := s.repo.ListGroups(ctx, scope)
+	if err != nil {
+		model.RefreshFailure(ctx, "dws", "group_list_failed")
+		return true
+	}
+	for _, g := range groups {
+		if ctx.Err() != nil {
+			return true
+		}
+		job, err := s.repo.CreateJob(ctx, scope, g.ID)
+		if err != nil {
+			failed = true
+			model.RefreshFailure(ctx, "dws", "job_create_failed")
+			continue
+		}
+		err = s.Sync(ctx, scope, g.ID, job.ID)
+		code := ""
+		if err != nil {
+			failed = true
+			code = safeCode(err)
+		}
+		model.RefreshAttempt(ctx, "dws", code)
+	}
+	return failed
 }

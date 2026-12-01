@@ -30,6 +30,14 @@ type ownerTodoCompleter interface {
 	CompleteOwnerTodo(context.Context, string, string) (model.PublicAction, error)
 }
 
+type threadLister interface {
+	ListChatThreads(context.Context, string, int) ([]model.ChatThreadSummary, error)
+}
+
+type threadDeleter interface {
+	DeleteChatThread(context.Context, string, string) error
+}
+
 type turnResponse struct {
 	model.ChatTurn
 	Trace *TurnTrace `json:"trace,omitempty"`
@@ -45,6 +53,16 @@ func (a API) Routes() http.Handler {
 			}
 			next.ServeHTTP(w, r)
 		})
+	})
+	r.Get("/threads", func(w http.ResponseWriter, r *http.Request) {
+		u, _ := httpkit.CurrentUser(r.Context())
+		lister, ok := a.Store.(threadLister)
+		if !ok {
+			respond(w, r, 200, map[string]any{"items": []model.ChatThreadSummary{}}, nil)
+			return
+		}
+		items, e := lister.ListChatThreads(r.Context(), u.ID, 50)
+		respond(w, r, 200, map[string]any{"items": items}, e)
 	})
 	r.Post("/threads", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := httpkit.CurrentUser(r.Context())
@@ -73,6 +91,19 @@ func (a API) Routes() http.Handler {
 	})
 	r.Post("/threads/{thread}/messages", a.turn(false))
 	r.Post("/threads/{thread}/answers", a.turn(true))
+	r.Delete("/threads/{thread}", func(w http.ResponseWriter, r *http.Request) {
+		u, _ := httpkit.CurrentUser(r.Context())
+		deleter, ok := a.Store.(threadDeleter)
+		if !ok {
+			respond(w, r, 200, nil, model.ErrUnsupported)
+			return
+		}
+		if e := deleter.DeleteChatThread(r.Context(), u.ID, chi.URLParam(r, "thread")); e != nil {
+			respond(w, r, 200, nil, e)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	r.Post("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := httpkit.CurrentUser(r.Context())
 		completer, ok := a.Actions.(ownerTodoCompleter)

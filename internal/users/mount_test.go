@@ -1,6 +1,7 @@
 package users
 
 import (
+	"academic/backend/internal/adminui"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,7 +14,7 @@ import (
 func TestNestedMountKeepsSiblingAuthentication(t *testing.T) {
 	s, _ := fixture(t)
 	root := chi.NewRouter()
-	root.Mount("/admin", s.Web())
+	root.Mount("/admin", adminui.SPA())
 	root.Route("/api/v1", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(s.Middleware)
@@ -27,7 +28,7 @@ func TestNestedMountKeepsSiblingAuthentication(t *testing.T) {
 	for _, test := range []struct {
 		method, path string
 		code         int
-	}{{"GET", "/admin", 200}, {"GET", "/admin/", 200}, {"GET", "/admin/schedules.js", 200}, {"GET", "/api/v1/auth/me", 401}, {"GET", "/api/v1/dws/connections", 401}, {"POST", "/api/v1/bridge/demo", 401}, {"GET", "/api/v1/does-not-exist", 404}} {
+	}{{"GET", "/admin", 200}, {"GET", "/admin/", 200}, {"GET", "/admin/agents", 200}, {"GET", "/api/v1/auth/me", 401}, {"GET", "/api/v1/dws/connections", 401}, {"POST", "/api/v1/bridge/demo", 401}, {"GET", "/api/v1/does-not-exist", 404}} {
 		t.Run(test.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			root.ServeHTTP(w, httptest.NewRequest(test.method, "https://example.test"+test.path, nil))

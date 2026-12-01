@@ -350,13 +350,4 @@ func TestBootstrapAndWeb(t *testing.T) {
 	if err := s.Bootstrap(context.Background(), "bad", "short"); err == nil {
 		t.Fatal("invalid bootstrap")
 	}
-	w := httptest.NewRecorder()
-	s.Web().ServeHTTP(w, httptest.NewRequest("GET", "https://example.test/admin", nil))
-	expectCode(t, w, 200)
-	if !strings.Contains(w.Body.String(), "用户管理") || strings.Contains(w.Body.String(), "innerHTML") {
-		t.Fatal("unsafe or missing UI")
-	}
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
-		t.Fatal("missing CSP")
-	}
 }

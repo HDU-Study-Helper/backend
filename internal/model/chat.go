@@ -10,6 +10,13 @@ type ChatThread struct {
 	ID        string    `json:"thread_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
+type ChatThreadSummary struct {
+	ID        string    `json:"thread_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Title     string    `json:"title"`
+	TurnCount int       `json:"turn_count"`
+}
 type ChatTurn struct {
 	ID         string          `json:"turn_id"`
 	Thread     string          `json:"thread_id"`

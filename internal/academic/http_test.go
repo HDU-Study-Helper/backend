@@ -129,11 +129,6 @@ func TestTreeFormatsAndPageEscaping(t *testing.T) {
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") || !strings.Contains(w.Body.String(), "正文") {
 		t.Fatal("text export missing")
 	}
-	p := httptest.NewRecorder()
-	s.Page(p, httptest.NewRequest("GET", "/admin/academic", nil))
-	if strings.Contains(p.Body.String(), "alert('x')") || strings.Contains(p.Body.String(), "innerHTML") || !strings.Contains(p.Body.String(), "textContent") || !strings.Contains(p.Body.String(), "/admin") {
-		t.Fatal("page must use text-only dynamic rendering and provide login")
-	}
 }
 func TestOfferingDescriptionAndDetails(t *testing.T) {
 	tree := model.AcademicTree{Offerings: []model.AcademicOffering{{ID: "offering", Source: "mooc", ConnectionID: "c", Name: "数学", Description: "介绍极限与微积分\n包括应用", Details: json.RawMessage(`{"requirements":"完成练习","teachingGoal":"理解微积分","target":"应用分析","courseLoad":48,"courseStyle":"线上","courseName":"高等数学","teachers":[{"name":"张老师"}]}`)}}}

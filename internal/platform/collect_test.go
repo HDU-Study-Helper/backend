@@ -16,6 +16,12 @@ type collectRepo struct{ *testRepo }
 func (r collectRepo) Targets(context.Context, string, int) ([]model.PlatformConnection, error) {
 	return []model.PlatformConnection{r.state.Connection}, nil
 }
+func (r collectRepo) List(_ context.Context, owner string) ([]model.PlatformConnection, error) {
+	if r.state.Connection.UserID == owner {
+		return []model.PlatformConnection{r.state.Connection}, nil
+	}
+	return nil, nil
+}
 
 type collectAdapter struct {
 	contract.Adapter
@@ -94,5 +100,22 @@ func TestCollectOnceBudgetAndDisabled(t *testing.T) {
 	r.state.Connection.Enabled = false
 	if e := s.collectOnce(context.Background(), 3, 2); e != nil || a.calls != 0 {
 		t.Fatal(e, a.calls)
+	}
+}
+
+func TestCollectOwnerOnlySyncsRequestedOwner(t *testing.T) {
+	a := &collectAdapter{}
+	s, _ := collectFixture(t, a)
+	if e := s.CollectOwner(context.Background(), "other-owner"); e != nil {
+		t.Fatal(e)
+	}
+	if a.calls != 0 {
+		t.Fatalf("expected 0 calls for unrelated owner, got %d", a.calls)
+	}
+	if e := s.CollectOwner(context.Background(), "owner"); e != nil {
+		t.Fatal(e)
+	}
+	if a.calls != 4 {
+		t.Fatalf("expected 4 calls for owner, got %d", a.calls)
 	}
 }

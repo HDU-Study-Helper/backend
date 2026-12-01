@@ -2,21 +2,11 @@ package scheduler
 
 import (
 	"academic/backend/internal/httpkit"
-	"embed"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"sort"
 )
 
-//go:embed tasks.html
-var pages embed.FS
-
-func Page(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
-	data, _ := pages.ReadFile("tasks.html")
-	_, _ = w.Write(data)
-}
 func Routes(tasks ...*Task) http.Handler {
 	catalog := map[string]*Task{}
 	for _, task := range tasks {

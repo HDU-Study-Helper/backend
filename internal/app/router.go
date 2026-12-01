@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"academic/backend/internal/academic"
+	"academic/backend/internal/adminui"
 	"academic/backend/internal/agentadmin"
 	"academic/backend/internal/bridge"
 	"academic/backend/internal/chatapi"
@@ -40,6 +41,9 @@ func routerWithControl(userService *users.Service, dwsService *dws.Service, port
 	return routerWithAcademic(userService, dwsService, port, inspect, console, refresh, schedules, control, nil, platforms...)
 }
 func routerWithAcademic(userService *users.Service, dwsService *dws.Service, port bridge.Port, inspect *preview.Service, console *agentadmin.Console, refresh *scheduler.Task, schedules *schedule.Service, control *runcontrol.Service, archive *academic.Service, platforms ...*platform.Service) http.Handler {
+	return routerWithOnboarding(userService, dwsService, port, inspect, console, refresh, schedules, control, archive, nil, platforms...)
+}
+func routerWithOnboarding(userService *users.Service, dwsService *dws.Service, port bridge.Port, inspect *preview.Service, console *agentadmin.Console, refresh *scheduler.Task, schedules *schedule.Service, control *runcontrol.Service, archive *academic.Service, onboarding *onboardingCoordinator, platforms ...*platform.Service) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -59,17 +63,7 @@ func routerWithAcademic(userService *users.Service, dwsService *dws.Service, por
 		return r
 	}
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/admin", http.StatusSeeOther) })
-	if console != nil {
-		r.Get("/admin/agents", console.Page)
-		if console.ChatStore != nil {
-			r.Get("/admin/chat", chatapi.Page)
-		}
-	}
-	r.Get("/admin/tasks", scheduler.Page)
-	if archive != nil {
-		r.Get("/admin/academic", archive.Page)
-	}
-	r.Mount("/admin", userService.Web())
+	r.Mount("/admin", adminui.SPA())
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(userService.Middleware)
@@ -80,6 +74,9 @@ func routerWithAcademic(userService *users.Service, dwsService *dws.Service, por
 			}
 			if control != nil {
 				r.Mount("/control", control.Routes())
+			}
+			if onboarding != nil {
+				r.Mount("/onboarding", onboarding.Routes())
 			}
 			if schedules != nil {
 				r.Mount("/schedules", schedules.Routes())

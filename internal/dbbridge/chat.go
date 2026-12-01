@@ -25,6 +25,70 @@ func (r *chatStore) NewChatThread(ctx context.Context, owner string) (v model.Ch
 	err = storageError(r.db.pool.QueryRow(ctx, `INSERT INTO chat_threads(owner_id,id) SELECT id,$2 FROM users WHERE id=$1 AND NOT disabled RETURNING chat_threads.id,created_at`, owner, newID()).Scan(&v.ID, &v.CreatedAt))
 	return
 }
+func (r *chatStore) ListChatThreads(ctx context.Context, owner string, limit int) ([]model.ChatThreadSummary, error) {
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.db.pool.Query(ctx, `
+		SELECT
+			t.id,
+			t.created_at,
+			COALESCE(MAX(ct.created_at), t.created_at) AS updated_at,
+			COALESCE(
+				(SELECT m.message FROM chat_turns m
+				 WHERE m.owner_id = t.owner_id AND m.thread_id = t.id AND m.kind = 'message'
+				 ORDER BY m.created_at ASC, m.id ASC LIMIT 1),
+				''
+			) AS title,
+			COUNT(ct.id)::int AS turn_count
+		FROM chat_threads t
+		JOIN users u ON u.id = t.owner_id AND NOT u.disabled
+		LEFT JOIN chat_turns ct ON ct.owner_id = t.owner_id AND ct.thread_id = t.id
+		WHERE t.owner_id = $1
+		GROUP BY t.owner_id, t.id, t.created_at
+		ORDER BY COALESCE(MAX(ct.created_at), t.created_at) DESC, t.id DESC
+		LIMIT $2
+	`, owner, limit)
+	if err != nil {
+		return nil, storageError(err)
+	}
+	defer rows.Close()
+	out := []model.ChatThreadSummary{}
+	for rows.Next() {
+		var item model.ChatThreadSummary
+		if err := rows.Scan(&item.ID, &item.CreatedAt, &item.UpdatedAt, &item.Title, &item.TurnCount); err != nil {
+			return nil, storageError(err)
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+func (r *chatStore) DeleteChatThread(ctx context.Context, owner, thread string) error {
+	if strings.TrimSpace(thread) == "" {
+		return model.ErrInvalidArgument
+	}
+	return r.db.transaction(ctx, func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(ctx, `SELECT t.id FROM chat_threads t JOIN users u ON u.id=t.owner_id WHERE t.owner_id=$1 AND t.id=$2 AND NOT u.disabled FOR UPDATE OF t`, owner, thread).Scan(&id); err != nil {
+			return storageError(err)
+		}
+		var inflight bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_turns WHERE owner_id=$1 AND thread_id=$2 AND state='running' AND heartbeat>=clock_timestamp()-interval '2 minutes')`, owner, thread).Scan(&inflight); err != nil {
+			return storageError(err)
+		}
+		if inflight {
+			return model.ErrConflict
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM chat_threads WHERE owner_id=$1 AND id=$2`, owner, thread)
+		if err != nil {
+			return storageError(err)
+		}
+		if tag.RowsAffected() != 1 {
+			return model.ErrNotFound
+		}
+		return nil
+	})
+}
 
 const chatCols = `id,thread_id,kind,message,question_id,state,run_id,output,error_code,created_at`
 
