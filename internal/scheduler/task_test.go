@@ -69,6 +69,8 @@ func TestRunSerialAndCancellation(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- task.Run(ctx, func(ctx context.Context) bool {
+			model.InitRefreshSource(ctx, "chaoxing", true)
+			model.RefreshStep(ctx, "chaoxing", "assignment")
 			close(entered)
 			select {
 			case <-release:
@@ -81,6 +83,9 @@ func TestRunSerialAndCancellation(t *testing.T) {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("scan not started")
+	}
+	if live := task.Snapshot(); !live.Running || live.CurrentSource != "chaoxing" || live.CurrentStep != "assignment" || live.UpdatedAt == nil {
+		t.Fatalf("live refresh progress missing: %+v", live)
 	}
 	for i := 0; i < 10; i++ {
 		if task.Trigger() {

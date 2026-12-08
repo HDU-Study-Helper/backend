@@ -27,6 +27,9 @@ type State struct {
 	LastStarted     *time.Time            `json:"last_started,omitempty"`
 	LastFinished    *time.Time            `json:"last_finished,omitempty"`
 	LastError       string                `json:"last_error,omitempty"`
+	CurrentSource   string                `json:"current_source,omitempty"`
+	CurrentStep     string                `json:"current_step,omitempty"`
+	UpdatedAt       *time.Time            `json:"updated_at,omitempty"`
 	Runs            int                   `json:"runs"`
 }
 type Task struct {
@@ -49,6 +52,10 @@ func (t *Task) Snapshot() State {
 	out.Results = append([]model.RefreshResult{}, t.state.Results...)
 	if out.Running && t.report != nil {
 		out.Results = t.report.Snapshot()
+		p := t.report.Progress()
+		out.CurrentSource = p.Source
+		out.CurrentStep = p.Step
+		out.UpdatedAt = p.UpdatedAt
 	}
 	out.History = append([]Round{}, t.state.History...)
 	for i := range out.History {

@@ -58,3 +58,16 @@ func TestConcurrentRefreshReportsAreIsolated(t *testing.T) {
 		t.Fatal("non-refresh operation changed report")
 	}
 }
+
+func TestRefreshStepProgress(t *testing.T) {
+	ctx, report := WithRefreshReport(context.Background())
+	RefreshStep(ctx, "chaoxing", "assignment")
+	p := report.Progress()
+	if p.Source != "chaoxing" || p.Step != "assignment" || p.UpdatedAt == nil {
+		t.Fatalf("unexpected progress: %+v", p)
+	}
+	RefreshStep(context.Background(), "mooc", "course")
+	if got := report.Progress(); got.Source != "chaoxing" || got.Step != "assignment" {
+		t.Fatalf("untracked context mutated progress: %+v", got)
+	}
+}

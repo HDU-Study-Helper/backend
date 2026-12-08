@@ -458,6 +458,7 @@ func (s *Service) Poll(ctx context.Context) bool {
 				if ctx.Err() != nil {
 					return true
 				}
+				model.RefreshStep(ctx, c.Source, string(resource))
 				err := s.Sync(ctx, scopeOf(c), resource)
 				code := ""
 				if err != nil {

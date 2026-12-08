@@ -262,6 +262,7 @@ func (a *App) Run(ctx context.Context) error {
 					}
 					ctx = model.WithControlRound(ctx, round)
 					defer func() {
+						model.RefreshStep(ctx, "control", "sealing")
 						c, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 						defer stop()
 						if err := a.control.Store.FinishRound(c, round, model.RefreshSnapshot(ctx), failed || ctx.Err() != nil); err != nil {

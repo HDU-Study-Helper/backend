@@ -493,6 +493,7 @@ func (s *Service) pollConnection(ctx context.Context, c model.DWSConnection) boo
 		model.RefreshFailure(ctx, "dws", "pending_jobs_failed")
 	} else {
 		for _, j := range pending {
+			model.RefreshStep(ctx, "dws", "pending_job")
 			err := s.Sync(ctx, scope, j.GroupID, j.ID)
 			code := ""
 			if err != nil {
@@ -517,6 +518,7 @@ func (s *Service) pollConnection(ctx context.Context, c model.DWSConnection) boo
 			model.RefreshFailure(ctx, "dws", "job_create_failed")
 			continue
 		}
+		model.RefreshStep(ctx, "dws", "group_messages")
 		err = s.Sync(ctx, scope, g.ID, job.ID)
 		code := ""
 		if err != nil {

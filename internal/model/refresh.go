@@ -4,7 +4,15 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 )
+
+// RefreshProgress reports the currently executing coarse phase (never secrets or IDs).
+type RefreshProgress struct {
+	Source    string     `json:"source,omitempty"`
+	Step      string     `json:"step,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
 
 // RefreshResult contains counts only, never credentials, record IDs, or content.
 type RefreshResult struct {
@@ -20,8 +28,9 @@ type RefreshResult struct {
 	LastError   string `json:"last_error,omitempty"`
 }
 type RefreshReport struct {
-	mu    sync.Mutex
-	items map[string]RefreshResult
+	mu      sync.Mutex
+	items   map[string]RefreshResult
+	current RefreshProgress
 }
 type refreshKey struct{}
 
@@ -44,6 +53,31 @@ func updateRefresh(ctx context.Context, source string, fn func(*RefreshResult)) 
 	item.Source = source
 	fn(&item)
 	r.items[source] = item
+	now := time.Now().UTC()
+	r.current.UpdatedAt = &now
+}
+
+// RefreshStep marks the current coarse source and resource/phase being polled.
+func RefreshStep(ctx context.Context, source, step string) {
+	r, _ := ctx.Value(refreshKey{}).(*RefreshReport)
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now().UTC()
+	r.current = RefreshProgress{Source: source, Step: step, UpdatedAt: &now}
+}
+
+func (r *RefreshReport) Progress() RefreshProgress {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.current
+	if out.UpdatedAt != nil {
+		ts := *out.UpdatedAt
+		out.UpdatedAt = &ts
+	}
+	return out
 }
 func InitRefreshSource(ctx context.Context, source string, configured bool) {
 	updateRefresh(ctx, source, func(v *RefreshResult) {
